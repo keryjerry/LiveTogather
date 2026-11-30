@@ -934,6 +934,9 @@ fun LudoGameArena(
         Triple("Yellow", Color(0xFFEAB308), "🟡"),
         Triple("Blue", Color(0xFF2563EB), "🔵")
     )
+    val slotToColorIdx: (Int) -> Int = { slotIdx ->
+        if (participants.size == 2) (if (slotIdx == 0) 0 else 2) else slotIdx
+    }
     val joinedPlayersJson = remember(participants, allProfiles, resolvedProfiles.size, currentUser) {
         val arr = org.json.JSONArray()
         participants.take(4).forEachIndexed { idx, uid ->
@@ -943,16 +946,18 @@ fun LudoGameArena(
                 put("uid", uid)
                 put("name", prof?.name?.takeIf { it.isNotBlank() } ?: "...")
                 put("photo", prof?.photo ?: "")
-                put("colorIdx", idx)
+                put("colorIdx", slotToColorIdx(idx))
             })
         }
         arr.toString()
     }
 
     val currentLudoState by rememberUpdatedState(gameState)
-    val myColorIdx = participants.indexOf(currentUser.uid)
-    val activeColorIdx = if (participants.isNotEmpty()) (gameState.currentTurnIndex % participants.size) else 0
-    val activeTurnUid = participants.getOrNull(activeColorIdx) ?: gameState.startedBy
+    val mySlotIdx = participants.indexOf(currentUser.uid)
+    val myColorIdx = if (mySlotIdx >= 0) slotToColorIdx(mySlotIdx) else -1
+    val activeSlotIdx = if (participants.isNotEmpty()) (gameState.currentTurnIndex % participants.size) else 0
+    val activeColorIdx = slotToColorIdx(activeSlotIdx)
+    val activeTurnUid = participants.getOrNull(activeSlotIdx) ?: gameState.startedBy
 
     // 30-second real-time turn countdown timer with instant reset on move & race-free auto-advance
     var ludoTurnSec by remember(gameState.currentTurnIndex, gameState.lastShotTimestamp, isLudoWaiting) {
@@ -974,7 +979,7 @@ fun LudoGameArena(
                 onTimerTick(ludoTurnSec)
             }
             if (activeTurnUid == currentUser.uid) {
-                val nextIdx = (activeColorIdx + 1) % participants.size
+                val nextIdx = (activeSlotIdx + 1) % participants.size
                 val nextUid = participants.getOrNull(nextIdx) ?: participants.first()
                 db.collection("rooms").document(roomId)
                     .collection("games").document("active")
@@ -988,7 +993,7 @@ fun LudoGameArena(
                     )
             } else if (isHostOrStarter) {
                 kotlinx.coroutines.delay(1500L)
-                val nextIdx = (activeColorIdx + 1) % participants.size
+                val nextIdx = (activeSlotIdx + 1) % participants.size
                 val nextUid = participants.getOrNull(nextIdx) ?: participants.first()
                 db.collection("rooms").document(roomId)
                     .collection("games").document("active")
@@ -1255,7 +1260,8 @@ fun LudoGameArena(
                             @android.webkit.JavascriptInterface
                             fun onGameOver(winnerColorIdx: Int) {
                                 (context as? android.app.Activity)?.runOnUiThread {
-                                    val winnerUid = participants.getOrNull(winnerColorIdx) ?: ""
+                                    val winnerSlotIdx = if (participants.size == 2 && winnerColorIdx == 2) 1 else winnerColorIdx
+                                    val winnerUid = participants.getOrNull(winnerSlotIdx) ?: ""
                                     val winnerName = allProfiles.find { it.uid == winnerUid }?.name ?: ludoColorMeta.getOrNull(winnerColorIdx)?.first ?: "Winner"
                                     if (betDiamonds > 0L && winnerUid.isNotBlank()) {
                                         val totalPot = betDiamonds * participants.size

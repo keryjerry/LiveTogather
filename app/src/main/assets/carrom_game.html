@@ -423,8 +423,8 @@
         this.type = type; // 'white', 'black', 'queen', 'striker'
         this.vx = 0;
         this.vy = 0;
-        this.mass = type === 'striker' ? 2.8 : 1.0;
-        this.friction = type === 'striker' ? 0.984 : 0.980;
+        this.mass = type === 'striker' ? 3.2 : 1.0;
+        this.friction = type === 'striker' ? 0.988 : 0.986;
         this.isPocketed = false;
       }
 
@@ -439,7 +439,7 @@
         this.vy *= stepFriction;
 
         const speed = Math.hypot(this.vx, this.vy);
-        if (speed < 0.16) {
+        if (speed < 0.10) {
           this.vx = 0;
           this.vy = 0;
         } else if (speed > 6.5 && this.type === 'striker') {
@@ -454,21 +454,21 @@
         let hitWall = false;
         if (this.x < minX) {
           this.x = minX;
-          this.vx = -this.vx * 0.84;
+          this.vx = -this.vx * 0.88;
           hitWall = true;
         } else if (this.x > maxX) {
           this.x = maxX;
-          this.vx = -this.vx * 0.84;
+          this.vx = -this.vx * 0.88;
           hitWall = true;
         }
 
         if (this.y < minY) {
           this.y = minY;
-          this.vy = -this.vy * 0.84;
+          this.vy = -this.vy * 0.88;
           hitWall = true;
         } else if (this.y > maxY) {
           this.y = maxY;
-          this.vy = -this.vy * 0.84;
+          this.vy = -this.vy * 0.88;
           hitWall = true;
         }
 
@@ -1110,7 +1110,7 @@
       if (pullDist > 14) {
         const maxPull = 175;
         const clampedDist = Math.min(pullDist, maxPull);
-        const power = Math.pow(clampedDist / maxPull, 1.08) * 24.5;
+        const power = Math.pow(clampedDist / maxPull, 0.95) * 36.0;
 
         const angle = Math.atan2(pullY, pullX);
         striker.vx = Math.cos(angle) * power;

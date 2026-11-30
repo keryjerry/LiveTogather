@@ -1,0 +1,1976 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LiveTogather — Admin &amp; Payout Command Center</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              bg: '#090710',
+              surface: '#120E1E',
+              card: '#181328',
+              border: '#2A2244',
+              accent: '#8B5CF6',
+              pink: '#EC4899'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    body {
+      background-color: #090710;
+      color: #F8FAFC;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    /* Responsive Table (modern-web-guidance: responsive-table) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(640px, 72vh);
+      container-type: inline-size;
+      border-radius: 0.75rem;
+      border: 1px solid #2A2244;
+      background-color: #120E1E;
+    }
+
+    .admin-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      text-align: left;
+      font-size: 0.875rem;
+    }
+
+    .admin-table thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background-color: #1A142C;
+    }
+
+    .admin-table th,
+    .admin-table td {
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid #241C3B;
+      vertical-align: middle;
+    }
+
+    .admin-table thead th {
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #94A3B8;
+      white-space: nowrap;
+    }
+
+    .admin-table tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background-color: #120E1E;
+      font-weight: 600;
+      color: #F8FAFC;
+    }
+
+    .admin-table tbody tr:hover td,
+    .admin-table tbody tr:hover th {
+      background-color: #1B1530;
+    }
+
+    @container (width < 680px) {
+      .admin-table,
+      .admin-table thead,
+      .admin-table tbody,
+      .admin-table tr,
+      .admin-table th,
+      .admin-table td {
+        display: block;
+      }
+
+      .admin-table thead {
+        display: none;
+      }
+
+      .admin-table tbody tr {
+        margin-block-end: 1rem;
+        border: 1px solid #2A2244;
+        border-radius: 0.75rem;
+        background-color: #181328;
+        overflow: hidden;
+      }
+
+      .admin-table tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background-color: #211A36;
+        border-bottom: 1px solid #2A2244;
+      }
+
+      .admin-table tbody td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        border-bottom: 1px solid #231B3A;
+      }
+
+      .admin-table tbody td:last-child {
+        border-bottom: none;
+      }
+
+      .admin-table td:nth-child(2)::before { content: var(--label-2) ": "; color: #94A3B8; font-weight: 600; font-size: 0.75rem; }
+      .admin-table td:nth-child(3)::before { content: var(--label-3) ": "; color: #94A3B8; font-weight: 600; font-size: 0.75rem; }
+      .admin-table td:nth-child(4)::before { content: var(--label-4) ": "; color: #94A3B8; font-weight: 600; font-size: 0.75rem; }
+      .admin-table td:nth-child(5)::before { content: var(--label-5) ": "; color: #94A3B8; font-weight: 600; font-size: 0.75rem; }
+      .admin-table td:nth-child(6)::before { content: var(--label-6) ": "; color: #94A3B8; font-weight: 600; font-size: 0.75rem; }
+    }
+
+    /* Native Modal Dialog (modern-web-guidance: dialog) */
+    dialog:modal {
+      overscroll-behavior: contain;
+      background-color: #181328;
+      color: #F8FAFC;
+      border: 1px solid #3B2F63;
+      border-radius: 1rem;
+      padding: 1.5rem;
+      max-width: min(32rem, calc(100vw - 2rem));
+      width: 100%;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75);
+      margin: auto;
+    }
+
+    dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background: rgba(5, 4, 10, 0.78);
+      backdrop-filter: blur(4px);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Container -->
+  <div id="toast-container" aria-live="polite" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- Native Confirmation Dialog -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h1 id="confirm-title" class="text-lg font-bold text-white mb-2">Confirm Action</h1>
+    <p id="confirm-message" class="text-sm text-slate-300 mb-6 leading-relaxed"></p>
+    <form method="dialog" class="flex justify-end gap-3">
+      <button value="cancel" autofocus class="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+        Cancel
+      </button>
+      <button id="confirm-submit-btn" value="confirm" class="px-4 py-2 rounded-lg text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white transition">
+        Confirm
+      </button>
+    </form>
+  </dialog>
+
+  <!-- Native Payout Status Note Dialog (Decline / Re-verify) -->
+  <dialog id="payout-note-dialog" aria-labelledby="payout-note-title">
+    <h1 id="payout-note-title" class="text-lg font-bold text-white mb-1">Update Payout Status</h1>
+    <p id="payout-note-subtitle" class="text-xs text-slate-400 mb-4"></p>
+    <form method="dialog" class="space-y-4">
+      <div>
+        <label for="payout-note-input" class="block text-xs font-semibold text-slate-300 mb-1">Status Note (optional)</label>
+        <textarea id="payout-note-input" rows="3" placeholder="e.g., Invalid UPI ID, please re-verify bank details..."
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500"></textarea>
+      </div>
+      <div class="flex justify-end gap-3">
+        <button value="cancel" autofocus class="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Cancel</button>
+        <button id="payout-note-submit" value="confirm" class="px-4 py-2 rounded-lg text-sm font-semibold bg-violet-600 hover:bg-violet-500 text-white">Save Status</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Edit User/Host Dialog -->
+  <dialog id="edit-user-dialog" aria-labelledby="edit-user-title">
+    <h1 id="edit-user-title" class="text-lg font-bold text-white mb-1">Edit User / Host Details</h1>
+    <p id="edit-user-uid" class="text-xs text-slate-400 font-mono mb-4"></p>
+    <form method="dialog" id="edit-user-form" class="space-y-3">
+      <div>
+        <label for="edit-name" class="block text-xs font-semibold text-slate-300 mb-1">Display Name</label>
+        <input id="edit-name" type="text" required
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <div>
+        <label for="edit-username" class="block text-xs font-semibold text-slate-300 mb-1">Username / Handle</label>
+        <input id="edit-username" type="text" placeholder="e.g., @host_maya"
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <div>
+        <label for="edit-upi" class="block text-xs font-semibold text-slate-300 mb-1">UPI ID / Bank</label>
+        <input id="edit-upi" type="text" placeholder="e.g., name@okicici"
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white font-mono focus:outline-none focus:border-violet-500" />
+      </div>
+      <div>
+        <label for="edit-diamonds" class="block text-xs font-semibold text-slate-300 mb-1">Diamond Balance</label>
+        <input id="edit-diamonds" type="number" min="0" step="1" required
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <label class="flex items-center gap-2.5 pt-1 cursor-pointer">
+        <input id="edit-monetized" type="checkbox" class="w-4 h-4 rounded accent-violet-500" />
+        <span class="text-xs font-semibold text-slate-200">Monetized Host (isHostMonetized)</span>
+      </label>
+      <div class="flex justify-end gap-3 pt-3">
+        <button value="cancel" autofocus class="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Cancel</button>
+        <button value="save" class="px-4 py-2 rounded-lg text-sm font-semibold bg-violet-600 hover:bg-violet-500 text-white">Save Changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Ban Duration Dialog (Users & Reports) -->
+  <dialog id="ban-dialog" aria-labelledby="ban-title">
+    <h1 id="ban-title" class="text-lg font-bold text-white mb-1">Ban / Suspend User</h1>
+    <p id="ban-target-label" class="text-xs text-slate-400 mb-4"></p>
+    <form method="dialog" class="space-y-4">
+      <div>
+        <label for="ban-duration" class="block text-xs font-semibold text-slate-300 mb-1">Ban Duration</label>
+        <select id="ban-duration" class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500">
+          <option value="24h">Temporary Ban — 24 Hours</option>
+          <option value="48h">Temporary Ban — 48 Hours</option>
+          <option value="perm">Permanent Ban</option>
+        </select>
+      </div>
+      <div>
+        <label for="ban-reason" class="block text-xs font-semibold text-slate-300 mb-1">Reason</label>
+        <input id="ban-reason" type="text" value="Violation of LiveTogather community guidelines"
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <div class="flex justify-end gap-3">
+        <button value="cancel" autofocus class="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Cancel</button>
+        <button value="confirm" class="px-4 py-2 rounded-lg text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white">Apply Ban</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Room Participants Moderation Dialog -->
+  <dialog id="room-participants-dialog" aria-labelledby="room-part-title">
+    <div class="flex items-start justify-between gap-3 mb-3">
+      <div>
+        <h1 id="room-part-title" class="text-lg font-bold text-white">Room Participants &amp; Mic Seats</h1>
+        <p id="room-part-subtitle" class="text-xs text-slate-400 font-mono"></p>
+      </div>
+      <form method="dialog">
+        <button value="close" autofocus class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button>
+      </form>
+    </div>
+    <div id="room-participants-list" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+  </dialog>
+
+  <!-- Web App ID Setup Dialog -->
+  <dialog id="config-dialog" aria-labelledby="config-title">
+    <h1 id="config-title" class="text-lg font-bold text-white mb-2">Firebase Web App ID</h1>
+    <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+      Project <code class="text-violet-300">livetogather-ac204</code> credentials are pre-loaded. Paste your Web App ID from
+      <strong>Firebase Console → Project Settings → Your apps → Web</strong> (saved locally in your browser).
+    </p>
+    <form method="dialog" id="config-form" class="space-y-4">
+      <div>
+        <label for="input-web-app-id" class="block text-xs font-semibold text-slate-300 mb-1">Web App ID</label>
+        <input id="input-web-app-id" type="text" placeholder="1:427307595210:web:xxxxxxxxxxxx"
+          class="w-full px-3 py-2 rounded-lg bg-[#0E0B18] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+      </div>
+      <div class="flex justify-end gap-3">
+        <button value="cancel" autofocus class="px-4 py-2 rounded-lg text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200">Close</button>
+        <button id="save-config-btn" value="save" class="px-4 py-2 rounded-lg text-sm font-semibold bg-violet-600 hover:bg-violet-500 text-white">Save &amp; Reload</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Auth Gate Screen -->
+  <main id="auth-screen" class="flex-1 flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#120E1E] border border-[#2A2244] p-7 shadow-2xl">
+      <div class="flex items-center justify-between mb-6">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500 to-pink-500 flex items-center justify-center font-black text-white text-lg">L</div>
+          <div>
+            <h1 class="text-lg font-bold text-white">LiveTogather Admin</h1>
+            <p class="text-xs text-slate-400">Project: livetogather-ac204</p>
+          </div>
+        </div>
+        <button id="open-config-btn" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-[#1C1630] hover:bg-[#251D3F] text-violet-300 border border-[#2E254B]">
+          Web App ID
+        </button>
+      </div>
+
+      <div id="auth-alert" class="hidden mb-4 p-3 rounded-xl bg-rose-950/60 border border-rose-700/60 text-xs text-rose-200 leading-relaxed"></div>
+
+      <button id="google-signin-btn" type="button"
+        class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2 transition mb-4">
+        <span>Sign in with Google (Admin)</span>
+      </button>
+
+      <div class="relative flex py-2 items-center mb-4">
+        <div class="flex-grow border-t border-[#2A2244]"></div>
+        <span class="flex-shrink mx-3 text-xs text-slate-500 uppercase">or email</span>
+        <div class="flex-grow border-t border-[#2A2244]"></div>
+      </div>
+
+      <form id="email-signin-form" class="space-y-3">
+        <div>
+          <label for="login-email" class="block text-xs font-semibold text-slate-300 mb-1">Admin Email</label>
+          <input id="login-email" type="email" value="servicesecure822@gmail.com" required
+            class="w-full px-3 py-2 rounded-xl bg-[#090710] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+        </div>
+        <div>
+          <label for="login-password" class="block text-xs font-semibold text-slate-300 mb-1">Password</label>
+          <input id="login-password" type="password" required placeholder="••••••••"
+            class="w-full px-3 py-2 rounded-xl bg-[#090710] border border-[#2A2244] text-sm text-white focus:outline-none focus:border-violet-500" />
+        </div>
+        <button type="submit"
+          class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-violet-600 to-pink-600 hover:from-violet-500 hover:to-pink-500 text-white font-semibold text-sm transition">
+          Sign In to Command Center
+        </button>
+      </form>
+
+      <p class="mt-5 text-[11px] text-slate-500 text-center">
+        Restricted strictly to whitelisted admin <span class="text-slate-300 font-medium">servicesecure822@gmail.com</span>.
+      </p>
+    </div>
+  </main>
+
+  <!-- Main Admin Dashboard -->
+  <div id="dashboard-shell" class="hidden flex-1 flex flex-col">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-30 bg-[#0D0A17]/95 backdrop-blur border-b border-[#2A2244]">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500 to-pink-500 flex items-center justify-center font-black text-white">L</div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-base font-bold text-white">LiveTogather Admin Command Center</h1>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Live Sync
+              </span>
+            </div>
+            <p id="admin-identity" class="text-xs text-slate-400"></p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="header-config-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] hover:bg-[#221B38] text-slate-300 border border-[#2A2244]">
+            Web App ID
+          </button>
+          <button id="signout-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-950/70 hover:bg-rose-900 text-rose-200 border border-rose-800/60">
+            Sign Out
+          </button>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav aria-label="Admin sections" class="max-w-7xl mx-auto px-4 sm:px-6 flex gap-2 overflow-x-auto pb-2.5">
+        <button type="button" data-tab="payouts" class="tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-violet-600 text-white">
+          💸 Withdrawals &amp; Payouts <span id="badge-payouts" class="ml-1 px-1.5 py-0.5 rounded-full bg-black/30 text-[10px]">0</span>
+        </button>
+        <button type="button" data-tab="rooms" class="tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-[#181328] text-slate-300 hover:bg-[#221B38]">
+          🎙️ Live Rooms <span id="badge-rooms" class="ml-1 px-1.5 py-0.5 rounded-full bg-black/30 text-[10px]">0</span>
+        </button>
+        <button type="button" data-tab="reports" class="tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-[#181328] text-slate-300 hover:bg-[#221B38]">
+          🚨 Reports &amp; Moderation <span id="badge-reports" class="ml-1 px-1.5 py-0.5 rounded-full bg-black/30 text-[10px]">0</span>
+        </button>
+        <button type="button" data-tab="users" class="tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-[#181328] text-slate-300 hover:bg-[#221B38]">
+          👥 Users &amp; Hosts <span id="badge-users" class="ml-1 px-1.5 py-0.5 rounded-full bg-black/30 text-[10px]">0</span>
+        </button>
+        <button type="button" data-tab="support" class="tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-[#181328] text-slate-300 hover:bg-[#221B38]">
+          💬 Live Support Chat <span id="badge-support" class="ml-1 px-1.5 py-0.5 rounded-full bg-cyan-500/30 text-cyan-200 text-[10px]">0</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+      <!-- Global Error Banner -->
+      <div id="global-error-banner" class="hidden p-3.5 rounded-xl bg-rose-950/60 border border-rose-700/60 text-xs text-rose-200"></div>
+
+      <!-- TAB 1: WITHDRAWALS & PAYOUTS -->
+      <section id="tab-payouts" class="tab-panel space-y-5">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="p-4 rounded-xl bg-[#120E1E] border border-[#2A2244]">
+            <p class="text-xs text-slate-400">Total Requests</p>
+            <p id="kpi-payout-total" class="text-2xl font-extrabold text-white mt-1">0</p>
+          </div>
+          <div class="p-4 rounded-xl bg-[#120E1E] border border-amber-500/30">
+            <p class="text-xs text-amber-300">Pending Payouts</p>
+            <p id="kpi-payout-pending" class="text-2xl font-extrabold text-amber-300 mt-1">₹0</p>
+          </div>
+          <div class="p-4 rounded-xl bg-[#120E1E] border border-emerald-500/30">
+            <p class="text-xs text-emerald-300">Paid Out</p>
+            <p id="kpi-payout-paid" class="text-2xl font-extrabold text-emerald-300 mt-1">₹0</p>
+          </div>
+          <div class="p-4 rounded-xl bg-[#120E1E] border border-rose-500/30">
+            <p class="text-xs text-rose-300">Declined / Re-verify</p>
+            <p id="kpi-payout-flagged" class="text-2xl font-extrabold text-rose-300 mt-1">0</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-filter="ALL" class="payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white">All</button>
+            <button type="button" data-filter="PENDING" class="payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">Pending</button>
+            <button type="button" data-filter="PAID" class="payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">Paid</button>
+            <button type="button" data-filter="DECLINED" class="payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">Declined</button>
+            <button type="button" data-filter="REVERIFY" class="payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">Re-verify</button>
+          </div>
+          <input id="payout-search" type="search" placeholder="Search host name, ID, or UPI..."
+            class="w-full sm:w-64 px-3 py-1.5 rounded-lg bg-[#120E1E] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="payouts-caption" class="table-wrapper">
+          <table class="admin-table" style="--label-2:'Amount';--label-3:'UPI / Bank';--label-4:'Requested';--label-5:'Status &amp; Note';--label-6:'Actions';">
+            <caption id="payouts-caption" class="sr-only">Withdrawal requests management table</caption>
+            <thead>
+              <tr>
+                <th>Host Name / ID</th>
+                <th>Amount</th>
+                <th>UPI / Bank Details</th>
+                <th>Requested</th>
+                <th>Status &amp; Note</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="payouts-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 2: LIVE ACTIVE ROOMS -->
+      <section id="tab-rooms" class="tab-panel hidden space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-room-filter="ACTIVE" class="room-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white">Active Live Only</button>
+            <button type="button" data-room-filter="ALL" class="room-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">All Rooms</button>
+          </div>
+          <input id="room-search" type="search" placeholder="Search room ID, title, or host..."
+            class="w-full sm:w-64 px-3 py-1.5 rounded-lg bg-[#120E1E] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="rooms-caption" class="table-wrapper">
+          <table class="admin-table" style="--label-2:'Host';--label-3:'Viewers';--label-4:'Activity';--label-5:'Status';--label-6:'Control';">
+            <caption id="rooms-caption" class="sr-only">Live active rooms monitoring table</caption>
+            <thead>
+              <tr>
+                <th>Room ID &amp; Title</th>
+                <th>Host Name</th>
+                <th>Viewers</th>
+                <th>Current Activity</th>
+                <th>Status</th>
+                <th>Control</th>
+              </tr>
+            </thead>
+            <tbody id="rooms-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: REPORTS & MODERATION -->
+      <section id="tab-reports" class="tab-panel hidden space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-report-filter="OPEN" class="report-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white">Open / Unresolved</button>
+            <button type="button" data-report-filter="ALL" class="report-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">All Reports</button>
+          </div>
+          <input id="report-search" type="search" placeholder="Search reported UID, reporter, reason..."
+            class="w-full sm:w-64 px-3 py-1.5 rounded-lg bg-[#120E1E] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="reports-caption" class="table-wrapper">
+          <table class="admin-table" style="--label-2:'Reporter ID';--label-3:'Reason';--label-4:'Timestamp';--label-5:'Status';--label-6:'Moderation';">
+            <caption id="reports-caption" class="sr-only">User and host violation reports table</caption>
+            <thead>
+              <tr>
+                <th>Reported User</th>
+                <th>Reporter ID</th>
+                <th>Reason / Details</th>
+                <th>Timestamp</th>
+                <th>Status</th>
+                <th>Moderation</th>
+              </tr>
+            </thead>
+            <tbody id="reports-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 4: USERS & HOSTS DIRECTORY -->
+      <section id="tab-users" class="tab-panel hidden space-y-5">
+        <div class="grid grid-cols-3 gap-3">
+          <div class="p-3.5 rounded-xl bg-[#120E1E] border border-[#2A2244]">
+            <p class="text-xs text-slate-400">Total Accounts</p>
+            <p id="kpi-users-total" class="text-xl font-extrabold text-white mt-0.5">0</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-[#120E1E] border border-violet-500/30">
+            <p class="text-xs text-violet-300">Monetized Hosts</p>
+            <p id="kpi-users-hosts" class="text-xl font-extrabold text-violet-300 mt-0.5">0</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-[#120E1E] border border-rose-500/30">
+            <p class="text-xs text-rose-300">Banned / Suspended</p>
+            <p id="kpi-users-banned" class="text-xl font-extrabold text-rose-300 mt-0.5">0</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-user-filter="ALL" class="user-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white">All Users</button>
+            <button type="button" data-user-filter="HOSTS" class="user-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">⭐ Monetized Hosts</button>
+            <button type="button" data-user-filter="BANNED" class="user-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300">🚫 Banned / Suspended</button>
+          </div>
+          <input id="user-search" type="search" placeholder="Search by name, username, phone, email, or ID..."
+            class="w-full sm:w-72 px-3 py-1.5 rounded-lg bg-[#120E1E] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="users-caption" class="table-wrapper">
+          <table class="admin-table" style="--label-2:'Contact / UPI';--label-3:'Diamonds / ₹';--label-4:'Monetization';--label-5:'Status';--label-6:'Actions';">
+            <caption id="users-caption" class="sr-only">Users and hosts directory table</caption>
+            <thead>
+              <tr>
+                <th>User / ID</th>
+                <th>Contact &amp; UPI / Bank</th>
+                <th>Diamonds &amp; Earnings</th>
+                <th>Monetization</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 5: LIVE SUPPORT CHAT & HELPLINE AUTOMATION -->
+      <section id="tab-support" class="tab-panel hidden space-y-5">
+        <!-- Agent Availability & Auto-Wait Automation Card -->
+        <div class="p-4 rounded-2xl bg-[#120E1E] border border-[#2A2244] space-y-3">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm font-bold text-white flex items-center gap-2">
+                🎧 Helpline Live Chat &amp; Agent Automation
+                <span id="support-agent-pill" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-950/70 text-rose-300 border border-rose-700/50">Agent Offline</span>
+              </h2>
+              <p class="text-xs text-slate-400 mt-0.5">
+                When Agent is Offline &amp; Auto-Wait Reply is ON, new user helpline messages automatically receive your wait notice.
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#181328] border border-[#2A2244] text-xs font-semibold text-slate-200 cursor-pointer">
+                <input id="support-agent-online-toggle" type="checkbox" class="accent-emerald-500 w-4 h-4" />
+                <span>Agent Online</span>
+              </label>
+              <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#181328] border border-[#2A2244] text-xs font-semibold text-slate-200 cursor-pointer">
+                <input id="support-autoreply-toggle" type="checkbox" checked class="accent-violet-500 w-4 h-4" />
+                <span>Auto-Wait Reply</span>
+              </label>
+            </div>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="support-wait-message" type="text"
+              value="Thank you for contacting LiveTogather Helpline! No support agent is available right now. Please wait — an agent will reply shortly."
+              placeholder="Automated message when no agent is available..."
+              class="flex-1 px-3 py-2 rounded-xl bg-[#181328] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+            <button id="support-save-settings-btn" type="button"
+              class="px-4 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white whitespace-nowrap">
+              Save Automation
+            </button>
+          </div>
+        </div>
+
+        <!-- 2-Pane Live Chat Workspace -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Left: User Conversations List -->
+          <div class="lg:col-span-4 rounded-2xl bg-[#120E1E] border border-[#2A2244] flex flex-col h-[540px]">
+            <div class="p-3 border-b border-[#2A2244] space-y-2.5">
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-support-filter="OPEN_WAITING" class="support-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-600 text-white">Active</button>
+                <button type="button" data-support-filter="WAITING" class="support-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#181328] text-slate-300">Waiting</button>
+                <button type="button" data-support-filter="RESOLVED" class="support-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#181328] text-slate-300">Resolved</button>
+                <button type="button" data-support-filter="ALL" class="support-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#181328] text-slate-300">All</button>
+              </div>
+              <input id="support-search" type="search" placeholder="Search user name, UID, or message..."
+                class="w-full px-3 py-1.5 rounded-lg bg-[#181328] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+            </div>
+            <div id="support-threads-list" class="flex-1 overflow-y-auto divide-y divide-[#2A2244]/60 p-1.5 space-y-1"></div>
+          </div>
+
+          <!-- Right: Active Chat Conversation -->
+          <div class="lg:col-span-8 rounded-2xl bg-[#120E1E] border border-[#2A2244] flex flex-col h-[540px]">
+            <div id="support-chat-header" class="px-4 py-3 border-b border-[#2A2244] flex items-center justify-between gap-2">
+              <div>
+                <h3 id="support-active-user" class="text-sm font-bold text-white">Select a user conversation</h3>
+                <p id="support-active-meta" class="text-[11px] text-slate-400">Real-time helpline messages appear here</p>
+              </div>
+              <div id="support-active-actions" class="hidden flex items-center gap-2">
+                <button id="support-resolve-btn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white">
+                  Mark Resolved
+                </button>
+              </div>
+            </div>
+
+            <div id="support-messages-feed" class="flex-1 overflow-y-auto p-4 space-y-3 bg-[#0D0A16]">
+              <div class="h-full flex items-center justify-center text-xs text-slate-500">
+                Choose a thread on the left to view messages and reply live.
+              </div>
+            </div>
+
+            <div class="p-3 border-t border-[#2A2244] space-y-2 bg-[#120E1E] rounded-b-2xl">
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-quick-reply="Hi! Support agent here — how can I help you today?" class="support-quick-btn px-2.5 py-1 rounded-full text-[11px] bg-[#181328] hover:bg-[#241C3A] text-slate-300 border border-[#2A2244]">👋 Greeting</button>
+                <button type="button" data-quick-reply="We are checking your account/report details right now. Please stay on this chat." class="support-quick-btn px-2.5 py-1 rounded-full text-[11px] bg-[#181328] hover:bg-[#241C3A] text-slate-300 border border-[#2A2244]">🔍 Checking Issue</button>
+                <button type="button" data-quick-reply="Your issue has been resolved! Let us know if you need anything else." class="support-quick-btn px-2.5 py-1 rounded-full text-[11px] bg-[#181328] hover:bg-[#241C3A] text-slate-300 border border-[#2A2244]">✅ Issue Resolved</button>
+              </div>
+              <form id="support-reply-form" class="flex gap-2">
+                <input id="support-reply-input" type="text" placeholder="Type your live reply to the user..."
+                  class="flex-1 px-3.5 py-2 rounded-xl bg-[#181328] border border-[#2A2244] text-xs text-white focus:outline-none focus:border-violet-500" />
+                <button id="support-send-btn" type="submit"
+                  class="px-4 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white">
+                  Send
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Firebase v10 Modular SDK -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      addDoc,
+      setDoc,
+      onSnapshot,
+      updateDoc,
+      deleteDoc,
+      arrayUnion
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const ADMIN_EMAIL = "servicesecure822@gmail.com";
+    const STORAGE_KEY_APP_ID = "livetogather_web_app_id";
+
+    // Replace <REPLACE_WITH_WEB_APP_ID> or set it via the "Web App ID" button in the UI
+    const DEFAULT_WEB_APP_ID = "1:427307595210:web:ae102185f28a6dc48a8b33";
+    const savedAppId = localStorage.getItem(STORAGE_KEY_APP_ID);
+    const resolvedAppId = savedAppId || (DEFAULT_WEB_APP_ID.startsWith("<") ? "1:427307595210:web:0000000000000000" : DEFAULT_WEB_APP_ID);
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBbllEIkrtj-QOcr3GHmV5xxDvLn3CUTxY",
+      authDomain: "livetogather-ac204.firebaseapp.com",
+      projectId: "livetogather-ac204",
+      storageBucket: "livetogather-ac204.firebasestorage.app",
+      messagingSenderId: "427307595210",
+      appId: resolvedAppId
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // State
+    const state = {
+      payouts: [],
+      rooms: [],
+      reports: [],
+      users: [],
+      supportChats: [],
+      supportMessages: [],
+      supportSettings: {
+        isAgentOnline: false,
+        autoReplyEnabled: true,
+        autoReplyMessage: "Thank you for contacting LiveTogather Helpline! No support agent is available right now. Please wait — an agent will reply shortly."
+      },
+      activeSupportChatId: null,
+      supportFilter: "OPEN_WAITING",
+      supportMsgUnsub: null,
+      payoutFilter: "ALL",
+      roomFilter: "ACTIVE",
+      reportFilter: "OPEN",
+      userFilter: "ALL",
+      unsubs: [],
+      roomModalUnsubs: []
+    };
+
+    // DOM helpers (safe textContent construction — prevents XSS from untrusted Firestore fields)
+    const $ = (id) => document.getElementById(id);
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function showToast(message, type = "info") {
+      const colors = {
+        success: "bg-emerald-950/90 border-emerald-600/60 text-emerald-100",
+        error: "bg-rose-950/90 border-rose-600/60 text-rose-100",
+        info: "bg-[#1C1630]/95 border-violet-500/60 text-slate-100"
+      };
+      const toast = el("div", `pointer-events-auto px-4 py-3 rounded-xl border text-xs font-medium shadow-xl ${colors[type] || colors.info}`, message);
+      $("toast-container").appendChild(toast);
+      setTimeout(() => toast.remove(), 4000);
+    }
+
+    function showGlobalError(msg) {
+      const banner = $("global-error-banner");
+      banner.textContent = msg;
+      banner.classList.remove("hidden");
+    }
+
+    function formatTime(ts) {
+      if (!ts) return "—";
+      const ms = typeof ts === "number" ? ts : (ts.toMillis ? ts.toMillis() : Date.parse(ts));
+      if (!ms || Number.isNaN(ms)) return "—";
+      return new Date(ms).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+    }
+
+    function formatInr(val) {
+      const num = Number(val || 0);
+      return `₹${Number.isFinite(num) ? num.toLocaleString("en-IN") : "0"}`;
+    }
+
+    function isUserBanned(u) {
+      if (!u) return false;
+      if (u.isBanned) return true;
+      if (!u.isSuspended) return false;
+      return !u.suspensionExpiry || u.suspensionExpiry === 0 || u.suspensionExpiry > Date.now();
+    }
+
+    // Native <dialog> helpers (modern-web-guidance: dialog)
+    function confirmAction(title, message, confirmLabel = "Confirm") {
+      return new Promise((resolve) => {
+        const dialog = $("confirm-dialog");
+        $("confirm-title").textContent = title;
+        $("confirm-message").textContent = message;
+        $("confirm-submit-btn").textContent = confirmLabel;
+
+        const onClose = () => {
+          const result = dialog.returnValue === "confirm";
+          dialog.returnValue = "";
+          dialog.removeEventListener("close", onClose);
+          resolve(result);
+        };
+        dialog.addEventListener("close", onClose);
+        dialog.showModal();
+      });
+    }
+
+    function promptPayoutNote(title, subtitle, submitLabel) {
+      return new Promise((resolve) => {
+        const dialog = $("payout-note-dialog");
+        $("payout-note-title").textContent = title;
+        $("payout-note-subtitle").textContent = subtitle;
+        $("payout-note-submit").textContent = submitLabel;
+        $("payout-note-input").value = "";
+
+        const onClose = () => {
+          const ok = dialog.returnValue === "confirm";
+          const note = $("payout-note-input").value.trim();
+          dialog.returnValue = "";
+          dialog.removeEventListener("close", onClose);
+          resolve(ok ? { confirmed: true, note } : { confirmed: false, note: "" });
+        };
+        dialog.addEventListener("close", onClose);
+        dialog.showModal();
+      });
+    }
+
+    function openEditUserModal(u) {
+      const dialog = $("edit-user-dialog");
+      $("edit-user-uid").textContent = `UID: ${u._id} • ID: ${u.userId || "—"}`;
+      $("edit-name").value = u.name || "";
+      $("edit-username").value = u.username || u.handle || "";
+      $("edit-upi").value = u.upiId || "";
+      $("edit-diamonds").value = Number(u.diamonds || 0);
+      $("edit-monetized").checked = Boolean(u.isHostMonetized || u.isHost);
+
+      const onClose = async () => {
+        const action = dialog.returnValue;
+        dialog.returnValue = "";
+        dialog.removeEventListener("close", onClose);
+        if (action !== "save") return;
+
+        const diamondsVal = Math.max(0, Math.floor(Number($("edit-diamonds").value || 0)));
+        const monetizedVal = $("edit-monetized").checked;
+        const payload = {
+          name: $("edit-name").value.trim(),
+          username: $("edit-username").value.trim(),
+          upiId: $("edit-upi").value.trim(),
+          diamonds: diamondsVal,
+          isHostMonetized: monetizedVal,
+          isHost: monetizedVal
+        };
+
+        try {
+          await updateDoc(doc(db, "users", u._id), payload);
+          showToast(`Updated profile for ${payload.name || u._id}.`, "success");
+        } catch (err) {
+          showToast(`Failed to save user changes: ${err.message}`, "error");
+        }
+      };
+
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
+    }
+
+    function openBanModal(targetUid, targetLabel, extraOnBan = null) {
+      const dialog = $("ban-dialog");
+      $("ban-target-label").textContent = `Target: ${targetLabel} (${targetUid})`;
+      $("ban-duration").value = "24h";
+      $("ban-reason").value = "Violation of LiveTogather community guidelines";
+
+      const onClose = async () => {
+        const action = dialog.returnValue;
+        dialog.returnValue = "";
+        dialog.removeEventListener("close", onClose);
+        if (action !== "confirm") return;
+
+        const dur = $("ban-duration").value;
+        const reason = $("ban-reason").value.trim() || "Banned by Admin";
+        const now = Date.now();
+        const expiry = dur === "24h" ? now + 24 * 3600 * 1000 : dur === "48h" ? now + 48 * 3600 * 1000 : 0;
+
+        try {
+          await updateDoc(doc(db, "users", targetUid), {
+            isSuspended: true,
+            isBanned: dur === "perm",
+            suspensionExpiry: expiry,
+            suspensionReason: reason
+          });
+          if (extraOnBan) await extraOnBan(dur, reason);
+          const label = dur === "perm" ? "permanently banned" : `temporarily banned (${dur})`;
+          showToast(`User ${targetLabel} ${label}.`, "success");
+        } catch (err) {
+          showToast(`Failed to ban user: ${err.message}`, "error");
+        }
+      };
+
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
+    }
+
+    function openRoomParticipantsModal(room) {
+      const dialog = $("room-participants-dialog");
+      $("room-part-subtitle").textContent = `${room.title || room.roomName || "Room"} (${room._id})`;
+      const listEl = $("room-participants-list");
+      listEl.replaceChildren(el("p", "text-xs text-slate-400 py-4 text-center", "Loading live participants & mic seats..."));
+
+      state.roomModalUnsubs.forEach((fn) => fn());
+      state.roomModalUnsubs = [];
+
+      let seats = [];
+      let members = [];
+
+      const renderList = () => {
+        const merged = new Map();
+        members.forEach((m) => {
+          const uid = m.uid || m.userId || m._id;
+          merged.set(uid, { uid, name: m.name || m.userName || uid, onMic: false, isMuted: false, seatId: null });
+        });
+        seats.forEach((s) => {
+          const uid = s.occupantUid || s.uid;
+          if (!uid) return;
+          const prev = merged.get(uid) || { uid, name: s.occupantName || s.name || uid };
+          merged.set(uid, { ...prev, onMic: true, isMuted: Boolean(s.isMuted), seatId: s._id });
+        });
+
+        listEl.replaceChildren();
+        if (!merged.size) {
+          listEl.appendChild(el("p", "text-xs text-slate-400 py-6 text-center", "No active participants or mic occupants found."));
+          return;
+        }
+
+        merged.forEach((p) => {
+          const row = el("div", "flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#120E1E] border border-[#2A2244]");
+          const info = el("div", "min-w-0");
+          info.appendChild(el("div", "text-xs font-semibold text-white truncate", `${p.name}${p.onMic ? (p.isMuted ? " 🔇" : " 🎙️") : ""}`));
+          info.appendChild(el("div", "text-[11px] text-slate-400 font-mono truncate", p.uid));
+
+          const acts = el("div", "flex flex-wrap gap-1.5");
+          if (p.onMic && p.seatId) {
+            const btnMute = el("button", "px-2 py-1 rounded text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white", p.isMuted ? "Unmute" : "Mute Mic");
+            btnMute.type = "button";
+            btnMute.addEventListener("click", async () => {
+              try {
+                await updateDoc(doc(db, "rooms", room._id, "mic_seats", p.seatId), { isMuted: !p.isMuted });
+                showToast(`${p.isMuted ? "Unmuted" : "Muted"} ${p.name}.`, "info");
+              } catch (err) {
+                showToast(`Mic update failed: ${err.message}`, "error");
+              }
+            });
+            acts.appendChild(btnMute);
+          }
+
+          const btnKick = el("button", "px-2 py-1 rounded text-[11px] font-semibold bg-orange-600 hover:bg-orange-500 text-white", "Kick");
+          btnKick.type = "button";
+          btnKick.addEventListener("click", async () => {
+            try {
+              await updateDoc(doc(db, "rooms", room._id), { kickedUserIds: arrayUnion(p.uid) });
+              showToast(`Kicked ${p.name} from room.`, "success");
+            } catch (err) {
+              showToast(`Kick failed: ${err.message}`, "error");
+            }
+          });
+
+          const btnBan = el("button", "px-2 py-1 rounded text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white", "Ban");
+          btnBan.type = "button";
+          btnBan.addEventListener("click", () => {
+            openBanModal(p.uid, p.name, async () => {
+              await updateDoc(doc(db, "rooms", room._id), { bannedUserIds: arrayUnion(p.uid) });
+            });
+          });
+
+          acts.append(btnKick, btnBan);
+          row.append(info, acts);
+          listEl.appendChild(row);
+        });
+      };
+
+      state.roomModalUnsubs.push(
+        onSnapshot(collection(db, "rooms", room._id, "mic_seats"), (snap) => {
+          seats = snap.docs.map((d) => ({ _id: d.id, ...d.data() }));
+          renderList();
+        }, () => {}),
+        onSnapshot(collection(db, "rooms", room._id, "members"), (snap) => {
+          members = snap.docs.map((d) => ({ _id: d.id, ...d.data() }));
+          renderList();
+        }, () => {})
+      );
+
+      const onClose = () => {
+        dialog.returnValue = "";
+        state.roomModalUnsubs.forEach((fn) => fn());
+        state.roomModalUnsubs = [];
+        dialog.removeEventListener("close", onClose);
+      };
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
+    }
+
+    // Web App ID config modal
+    function openConfigDialog() {
+      $("input-web-app-id").value = localStorage.getItem(STORAGE_KEY_APP_ID) || "";
+      $("config-dialog").showModal();
+    }
+    $("open-config-btn").addEventListener("click", openConfigDialog);
+    $("header-config-btn").addEventListener("click", openConfigDialog);
+    $("config-dialog").addEventListener("close", () => {
+      const val = $("config-dialog").returnValue;
+      $("config-dialog").returnValue = "";
+      if (val === "save") {
+        const nextId = $("input-web-app-id").value.trim();
+        if (nextId) localStorage.setItem(STORAGE_KEY_APP_ID, nextId);
+        else localStorage.removeItem(STORAGE_KEY_APP_ID);
+        window.location.reload();
+      }
+    });
+
+    // Auth Handlers
+    function showAuthAlert(msg) {
+      const box = $("auth-alert");
+      box.textContent = msg;
+      box.classList.remove("hidden");
+    }
+
+    $("google-signin-btn").addEventListener("click", async () => {
+      $("auth-alert").classList.add("hidden");
+      try {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ login_hint: ADMIN_EMAIL });
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        showAuthAlert(`Google Sign-In failed: ${err.message}`);
+      }
+    });
+
+    $("email-signin-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("auth-alert").classList.add("hidden");
+      const email = $("login-email").value.trim();
+      const password = $("login-password").value;
+      if (email.toLowerCase() !== ADMIN_EMAIL) {
+        showAuthAlert(`Access denied: Only ${ADMIN_EMAIL} is authorized.`);
+        return;
+      }
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+      } catch (err) {
+        showAuthAlert(`Sign-In failed: ${err.message}`);
+      }
+    });
+
+    $("signout-btn").addEventListener("click", () => signOut(auth));
+
+    function clearListeners() {
+      state.unsubs.forEach((fn) => fn());
+      state.unsubs = [];
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+      clearListeners();
+      if (!user) {
+        $("dashboard-shell").classList.add("hidden");
+        $("auth-screen").classList.remove("hidden");
+        return;
+      }
+
+      if ((user.email || "").toLowerCase() !== ADMIN_EMAIL) {
+        await signOut(auth);
+        showAuthAlert(`Unauthorized account (${user.email || "unknown"}). Only ${ADMIN_EMAIL} is permitted.`);
+        return;
+      }
+
+      $("admin-identity").textContent = `Signed in as ${user.email}`;
+      $("auth-screen").classList.add("hidden");
+      $("dashboard-shell").classList.remove("hidden");
+      startRealtimeListeners();
+    });
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => {
+          b.className = b === btn
+            ? "tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-violet-600 text-white"
+            : "tab-btn px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap bg-[#181328] text-slate-300 hover:bg-[#221B38]";
+        });
+        document.querySelectorAll(".tab-panel").forEach((p) => {
+          p.classList.toggle("hidden", p.id !== `tab-${target}`);
+        });
+      });
+    });
+
+    // Real-time Listeners
+    function startRealtimeListeners() {
+      $("global-error-banner").classList.add("hidden");
+
+      state.unsubs.push(
+        onSnapshot(
+          collection(db, "withdrawal_requests"),
+          (snap) => {
+            state.payouts = snap.docs
+              .map((d) => ({ _id: d.id, ...d.data() }))
+              .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+            renderPayouts();
+          },
+          (err) => showGlobalError(`withdrawal_requests listener error: ${err.message}`)
+        ),
+        onSnapshot(
+          collection(db, "rooms"),
+          (snap) => {
+            state.rooms = snap.docs
+              .map((d) => ({ _id: d.id, ...d.data() }))
+              .sort((a, b) => (b.activeUserCount || 0) - (a.activeUserCount || 0));
+            renderRooms();
+          },
+          (err) => showGlobalError(`rooms listener error: ${err.message}`)
+        ),
+        onSnapshot(
+          collection(db, "reports"),
+          (snap) => {
+            state.reports = snap.docs
+              .map((d) => ({ _id: d.id, ...d.data() }))
+              .sort((a, b) => (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0));
+            renderReports();
+          },
+          (err) => showGlobalError(`reports listener error: ${err.message}`)
+        ),
+        onSnapshot(
+          collection(db, "users"),
+          (snap) => {
+            state.users = snap.docs.map((d) => ({ _id: d.id, ...d.data() }));
+            renderUsers();
+          },
+          (err) => showGlobalError(`users listener error: ${err.message}`)
+        ),
+        onSnapshot(
+          doc(db, "support_settings", "helpline"),
+          (snap) => {
+            if (snap.exists()) {
+              const d = snap.data();
+              state.supportSettings = {
+                isAgentOnline: Boolean(d.isAgentOnline),
+                autoReplyEnabled: d.autoReplyEnabled !== false,
+                autoReplyMessage: d.autoReplyMessage || state.supportSettings.autoReplyMessage
+              };
+            }
+            syncSupportSettingsUI();
+          },
+          (err) => console.warn("support_settings listener:", err.message)
+        ),
+        onSnapshot(
+          collection(db, "support_chats"),
+          (snap) => {
+            state.supportChats = snap.docs
+              .map((d) => ({ _id: d.id, ...d.data() }))
+              .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+            renderSupportThreads();
+            runSupportOfflineAutomation();
+          },
+          (err) => console.warn("support_chats listener:", err.message)
+        )
+      );
+    }
+
+    function statusBadge(text, tone = "slate") {
+      const map = {
+        amber: "bg-amber-950/70 text-amber-300 border-amber-700/50",
+        emerald: "bg-emerald-950/70 text-emerald-300 border-emerald-700/50",
+        rose: "bg-rose-950/70 text-rose-300 border-rose-700/50",
+        violet: "bg-violet-950/70 text-violet-300 border-violet-700/50",
+        slate: "bg-slate-800 text-slate-300 border-slate-700"
+      };
+      return el("span", `inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${map[tone] || map.slate}`, text);
+    }
+
+    function emptyRow(colspan, message) {
+      const tr = document.createElement("tr");
+      const td = el("td", "text-center text-slate-400 py-8", message);
+      td.colSpan = colspan;
+      tr.appendChild(td);
+      return tr;
+    }
+
+    // ==========================================
+    // 1. RENDER WITHDRAWALS & PAYOUTS
+    // ==========================================
+    function renderPayouts() {
+      const q = $("payout-search").value.trim().toLowerCase();
+      let pendingSum = 0;
+      let paidSum = 0;
+      let flaggedCount = 0;
+      let pendingCount = 0;
+
+      state.payouts.forEach((p) => {
+        const st = String(p.status || p.payoutStatus || "PENDING").toUpperCase();
+        const amt = Number(p.amountInr ?? p.amount ?? 0);
+        if (st === "PENDING") { pendingSum += amt; pendingCount++; }
+        else if (st === "PAID" || st === "APPROVED") { paidSum += amt; }
+        else { flaggedCount++; }
+      });
+
+      $("kpi-payout-total").textContent = String(state.payouts.length);
+      $("kpi-payout-pending").textContent = formatInr(pendingSum);
+      $("kpi-payout-paid").textContent = formatInr(paidSum);
+      $("kpi-payout-flagged").textContent = String(flaggedCount);
+      $("badge-payouts").textContent = String(pendingCount);
+
+      const filtered = state.payouts.filter((p) => {
+        const st = String(p.status || p.payoutStatus || "PENDING").toUpperCase();
+        if (state.payoutFilter !== "ALL" && st !== state.payoutFilter) return false;
+        if (!q) return true;
+        const hay = `${p.userName || ""} ${p.userNumericId || ""} ${p.userId || ""} ${p.upiId || ""} ${p.bankAccount || ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      const tbody = $("payouts-tbody");
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        tbody.appendChild(emptyRow(6, "No matching withdrawal requests found."));
+        return;
+      }
+
+      filtered.forEach((p) => {
+        const st = String(p.status || p.payoutStatus || "PENDING").toUpperCase();
+        const tr = document.createElement("tr");
+
+        const th = document.createElement("th");
+        th.appendChild(el("div", "font-semibold text-white", p.userName || "Unknown Host"));
+        th.appendChild(el("div", "text-[11px] text-slate-400 font-mono", `ID: ${p.userNumericId || p.userId || p._id}`));
+        tr.appendChild(th);
+
+        tr.appendChild(el("td", "font-bold text-emerald-300", formatInr(p.amountInr ?? p.amount ?? 0)));
+
+        const tdUpi = document.createElement("td");
+        tdUpi.appendChild(el("div", "text-xs text-slate-200 font-mono", p.upiId || p.bankAccount || "Not provided"));
+        if (p.ifsc) tdUpi.appendChild(el("div", "text-[11px] text-slate-400", `IFSC: ${p.ifsc}`));
+        tr.appendChild(tdUpi);
+
+        tr.appendChild(el("td", "text-xs text-slate-300 whitespace-nowrap", formatTime(p.timestamp)));
+
+        const tdStatus = document.createElement("td");
+        const tone = st === "PAID" || st === "APPROVED" ? "emerald" : st === "PENDING" ? "amber" : st === "REVERIFY" ? "violet" : "rose";
+        tdStatus.appendChild(statusBadge(st, tone));
+        if (p.statusNote) {
+          tdStatus.appendChild(el("div", "text-[11px] text-slate-400 mt-1 max-w-[14rem] break-words", p.statusNote));
+        }
+        tr.appendChild(tdStatus);
+
+        const tdAct = document.createElement("td");
+        const wrap = el("div", "flex flex-wrap gap-1.5");
+
+        const btnPaid = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white", "Mark Paid");
+        btnPaid.type = "button";
+        btnPaid.addEventListener("click", () => updatePayoutStatus(p._id, "PAID", p.userName, ""));
+
+        const btnDecline = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white", "Decline");
+        btnDecline.type = "button";
+        btnDecline.addEventListener("click", async () => {
+          const res = await promptPayoutNote(
+            "Decline Withdrawal Request",
+            `Host: ${p.userName || p.userId} • Amount: ${formatInr(p.amountInr ?? p.amount)}`,
+            "Decline Payout"
+          );
+          if (res.confirmed) await updatePayoutStatus(p._id, "DECLINED", p.userName, res.note);
+        });
+
+        const btnReverify = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white", "Re-verify");
+        btnReverify.type = "button";
+        btnReverify.addEventListener("click", async () => {
+          const res = await promptPayoutNote(
+            "Request Re-verification",
+            `Host: ${p.userName || p.userId} • UPI: ${p.upiId || "N/A"}`,
+            "Mark Re-verify"
+          );
+          if (res.confirmed) await updatePayoutStatus(p._id, "REVERIFY", p.userName, res.note);
+        });
+
+        wrap.append(btnPaid, btnDecline, btnReverify);
+        tdAct.appendChild(wrap);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function updatePayoutStatus(docId, nextStatus, hostName, statusNote) {
+      try {
+        await updateDoc(doc(db, "withdrawal_requests", docId), {
+          status: nextStatus,
+          statusNote: statusNote || "",
+          processedAt: Date.now(),
+          processedBy: ADMIN_EMAIL
+        });
+        showToast(`Payout for ${hostName || docId} marked ${nextStatus}.`, "success");
+      } catch (err) {
+        showToast(`Failed to update payout: ${err.message}`, "error");
+      }
+    }
+
+    document.querySelectorAll(".payout-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.payoutFilter = btn.dataset.filter;
+        document.querySelectorAll(".payout-filter-btn").forEach((b) => {
+          b.className = b === btn
+            ? "payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white"
+            : "payout-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300";
+        });
+        renderPayouts();
+      });
+    });
+    $("payout-search").addEventListener("input", renderPayouts);
+
+    // ==========================================
+    // 2. RENDER LIVE ROOMS
+    // ==========================================
+    function getRoomActivity(r) {
+      const parts = [];
+      if (r.isWatchPartyActive) parts.push(`🎬 YouTube: ${r.watchPartyVideoTitle || "Cinema"}`);
+      if (r.isPkActive) parts.push("⚔️ PK Battle");
+      if (r.isPlaying && r.nowPlayingTitle) parts.push(`🎵 ${r.nowPlayingTitle}`);
+      if (r.roomType) parts.push(r.roomType.toUpperCase());
+      if (r.category) parts.push(r.category);
+      return parts.length ? parts.join(" • ") : "Audio Hangout";
+    }
+
+    function renderRooms() {
+      const q = $("room-search").value.trim().toLowerCase();
+      const activeCount = state.rooms.filter((r) => !r.isEnded && (r.isLive || r.isHostLive)).length;
+      $("badge-rooms").textContent = String(activeCount);
+
+      const filtered = state.rooms.filter((r) => {
+        const isLive = !r.isEnded && (r.isLive || r.isHostLive);
+        if (state.roomFilter === "ACTIVE" && !isLive) return false;
+        if (!q) return true;
+        const hay = `${r._id} ${r.roomId || ""} ${r.title || ""} ${r.roomName || ""} ${r.hostName || ""} ${r.hostUid || r.hostId || ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      const tbody = $("rooms-tbody");
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        tbody.appendChild(emptyRow(6, "No matching rooms found."));
+        return;
+      }
+
+      filtered.forEach((r) => {
+        const isLive = !r.isEnded && (r.isLive || r.isHostLive);
+        const tr = document.createElement("tr");
+
+        const th = document.createElement("th");
+        th.appendChild(el("div", "font-semibold text-white", r.title || r.roomName || "Untitled Room"));
+        th.appendChild(el("div", "text-[11px] text-slate-400 font-mono", r.roomId || r._id));
+        tr.appendChild(th);
+
+        const tdHost = document.createElement("td");
+        tdHost.appendChild(el("div", "text-xs text-slate-200", r.hostName || "Unknown Host"));
+        tdHost.appendChild(el("div", "text-[11px] text-slate-500 font-mono", r.hostUid || r.hostId || ""));
+        tr.appendChild(tdHost);
+
+        tr.appendChild(el("td", "font-bold text-violet-300", String(r.activeUserCount ?? 0)));
+        tr.appendChild(el("td", "text-xs text-slate-300 max-w-xs truncate", getRoomActivity(r)));
+
+        const tdSt = document.createElement("td");
+        tdSt.appendChild(statusBadge(isLive ? "LIVE" : r.isEnded ? "ENDED" : "OFFLINE", isLive ? "emerald" : "slate"));
+        tr.appendChild(tdSt);
+
+        const tdAct = document.createElement("td");
+        const wrap = el("div", "flex flex-wrap gap-1.5");
+
+        const btnPart = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white", "Participants");
+        btnPart.type = "button";
+        btnPart.addEventListener("click", () => openRoomParticipantsModal(r));
+        wrap.appendChild(btnPart);
+
+        if (isLive) {
+          const btnClose = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white", "Close / Kill");
+          btnClose.type = "button";
+          btnClose.addEventListener("click", async () => {
+            if (await confirmAction("Close / Kill Live Room", `Force close "${r.title || r._id}" and mark it ended?`, "Close Room")) {
+              try {
+                await updateDoc(doc(db, "rooms", r._id), {
+                  isEnded: true,
+                  isLive: false,
+                  isHostLive: false,
+                  activeUserCount: 0
+                });
+                showToast("Room closed successfully.", "success");
+              } catch (err) {
+                showToast(`Error closing room: ${err.message}`, "error");
+              }
+            }
+          });
+          wrap.appendChild(btnClose);
+        }
+
+        const btnDel = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-600 hover:bg-rose-500 text-white", "Delete");
+        btnDel.type = "button";
+        btnDel.addEventListener("click", async () => {
+          if (await confirmAction("Delete Room Document", `Permanently delete room "${r.title || r._id}" from Firestore?`, "Delete Room")) {
+            try {
+              await deleteDoc(doc(db, "rooms", r._id));
+              showToast("Room deleted from Firestore.", "success");
+            } catch (err) {
+              showToast(`Error deleting room: ${err.message}`, "error");
+            }
+          }
+        });
+        wrap.appendChild(btnDel);
+        tdAct.appendChild(wrap);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      });
+    }
+
+    document.querySelectorAll(".room-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.roomFilter = btn.dataset.roomFilter;
+        document.querySelectorAll(".room-filter-btn").forEach((b) => {
+          b.className = b === btn
+            ? "room-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white"
+            : "room-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300";
+        });
+        renderRooms();
+      });
+    });
+    $("room-search").addEventListener("input", renderRooms);
+
+    // ==========================================
+    // 3. RENDER REPORTS & MODERATION
+    // ==========================================
+    function renderReports() {
+      const q = $("report-search").value.trim().toLowerCase();
+      const openCount = state.reports.filter((rep) => !rep.status || rep.status === "OPEN" || rep.status === "PENDING").length;
+      $("badge-reports").textContent = String(openCount);
+
+      const filtered = state.reports.filter((rep) => {
+        const st = String(rep.status || "OPEN").toUpperCase();
+        if (state.reportFilter === "OPEN" && (st === "DISMISSED" || st === "ACTION_TAKEN" || st === "RESOLVED" || st === "WARNED")) return false;
+        if (!q) return true;
+        const hay = `${rep.reportedUserId || rep.targetUid || ""} ${rep.reportedUserName || ""} ${rep.reporterId || rep.reportedBy || ""} ${rep.reason || ""} ${rep.details || ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      const tbody = $("reports-tbody");
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        tbody.appendChild(emptyRow(6, "No matching reports found."));
+        return;
+      }
+
+      filtered.forEach((rep) => {
+        const targetUid = rep.reportedUserId || rep.targetUid || "";
+        const targetName = rep.reportedUserName || targetUid || "Reported User";
+        const reporterUid = rep.reporterId || rep.reportedBy || "";
+        const st = String(rep.status || "OPEN").toUpperCase();
+
+        const tr = document.createElement("tr");
+
+        const th = document.createElement("th");
+        th.appendChild(el("div", "font-semibold text-white", targetName));
+        th.appendChild(el("div", "text-[11px] text-slate-400 font-mono", targetUid || "—"));
+        tr.appendChild(th);
+
+        const tdRep = document.createElement("td");
+        tdRep.appendChild(el("div", "text-xs text-slate-200", rep.reporterName || "User"));
+        tdRep.appendChild(el("div", "text-[11px] text-slate-500 font-mono", reporterUid || "—"));
+        tr.appendChild(tdRep);
+
+        const tdReason = document.createElement("td");
+        tdReason.appendChild(el("div", "text-xs text-amber-200 font-medium", rep.reason || "No reason specified"));
+        if (rep.details) tdReason.appendChild(el("div", "text-[11px] text-slate-400 mt-0.5", rep.details));
+        tr.appendChild(tdReason);
+
+        tr.appendChild(el("td", "text-xs text-slate-300 whitespace-nowrap", formatTime(rep.timestamp || rep.createdAt)));
+
+        const tdSt = document.createElement("td");
+        const tone = st === "OPEN" || st === "PENDING" ? "rose" : st === "DISMISSED" ? "slate" : st === "WARNED" ? "amber" : "emerald";
+        tdSt.appendChild(statusBadge(st, tone));
+        tr.appendChild(tdSt);
+
+        const tdAct = document.createElement("td");
+        const wrap = el("div", "flex flex-wrap gap-1.5");
+
+        const btnDismiss = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-700 hover:bg-slate-600 text-white", "Dismiss");
+        btnDismiss.type = "button";
+        btnDismiss.addEventListener("click", async () => {
+          try {
+            await updateDoc(doc(db, "reports", rep._id), {
+              status: "DISMISSED",
+              reviewedBy: ADMIN_EMAIL,
+              reviewedAt: Date.now()
+            });
+            showToast("Report dismissed.", "info");
+          } catch (err) {
+            showToast(`Failed to dismiss report: ${err.message}`, "error");
+          }
+        });
+
+        const btnWarn = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white", "Warn User");
+        btnWarn.type = "button";
+        btnWarn.disabled = !targetUid;
+        btnWarn.addEventListener("click", async () => {
+          if (!targetUid) return;
+          if (await confirmAction("Send Official Warning", `Send an official warning notification to ${targetName} for: "${rep.reason || "Violation"}"?`, "Send Warning")) {
+            try {
+              await addDoc(collection(db, "users", targetUid, "notifications"), {
+                title: "⚠️ Official Moderation Warning",
+                message: `Your account received a warning for: ${rep.reason || "Community guidelines violation"}. Repeated violations will result in a ban.`,
+                type: "ADMIN_WARNING",
+                isRead: false,
+                timestamp: Date.now()
+              });
+              await updateDoc(doc(db, "reports", rep._id), {
+                status: "WARNED",
+                reviewedBy: ADMIN_EMAIL,
+                reviewedAt: Date.now()
+              });
+              showToast(`Warning sent to ${targetName}.`, "success");
+            } catch (err) {
+              showToast(`Failed to warn user: ${err.message}`, "error");
+            }
+          }
+        });
+
+        const btnBan = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-orange-600 hover:bg-orange-500 text-white", "Ban User");
+        btnBan.type = "button";
+        btnBan.disabled = !targetUid;
+        btnBan.addEventListener("click", () => {
+          if (!targetUid) return;
+          openBanModal(targetUid, targetName, async () => {
+            await updateDoc(doc(db, "reports", rep._id), {
+              status: "ACTION_TAKEN",
+              reviewedBy: ADMIN_EMAIL,
+              reviewedAt: Date.now()
+            });
+          });
+        });
+
+        const btnDeleteUser = el("button", "px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white", "Delete User");
+        btnDeleteUser.type = "button";
+        btnDeleteUser.disabled = !targetUid;
+        btnDeleteUser.addEventListener("click", async () => {
+          if (!targetUid) return;
+          if (await confirmAction("Permanently Delete User", `PERMANENTLY delete user "${targetName}" (${targetUid}) from Firestore?`, "Delete User")) {
+            try {
+              await deleteDoc(doc(db, "users", targetUid));
+              await updateDoc(doc(db, "reports", rep._id), {
+                status: "ACTION_TAKEN",
+                reviewedBy: ADMIN_EMAIL,
+                reviewedAt: Date.now()
+              });
+              showToast(`User ${targetUid} deleted.`, "success");
+            } catch (err) {
+              showToast(`Failed to delete user: ${err.message}`, "error");
+            }
+          }
+        });
+
+        wrap.append(btnDismiss, btnWarn, btnBan, btnDeleteUser);
+        tdAct.appendChild(wrap);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      });
+    }
+
+    document.querySelectorAll(".report-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.reportFilter = btn.dataset.reportFilter;
+        document.querySelectorAll(".report-filter-btn").forEach((b) => {
+          b.className = b === btn
+            ? "report-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white"
+            : "report-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300";
+        });
+        renderReports();
+      });
+    });
+    $("report-search").addEventListener("input", renderReports);
+
+    // ==========================================
+    // 4. RENDER USERS & HOSTS DIRECTORY
+    // ==========================================
+    function renderUsers() {
+      const q = $("user-search").value.trim().toLowerCase();
+      const hostCount = state.users.filter((u) => Boolean(u.isHostMonetized || u.isHost)).length;
+      const bannedCount = state.users.filter((u) => isUserBanned(u)).length;
+
+      $("badge-users").textContent = String(state.users.length);
+      $("kpi-users-total").textContent = String(state.users.length);
+      $("kpi-users-hosts").textContent = String(hostCount);
+      $("kpi-users-banned").textContent = String(bannedCount);
+
+      const filtered = state.users.filter((u) => {
+        const isMonetized = Boolean(u.isHostMonetized || u.isHost);
+        const banned = isUserBanned(u);
+        if (state.userFilter === "HOSTS" && !isMonetized) return false;
+        if (state.userFilter === "BANNED" && !banned) return false;
+        if (!q) return true;
+        const hay = `${u.name || ""} ${u.username || ""} ${u.phone || u.phoneNumber || ""} ${u.email || ""} ${u.userId || ""} ${u._id}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      const tbody = $("users-tbody");
+      tbody.replaceChildren();
+      if (!filtered.length) {
+        tbody.appendChild(emptyRow(6, "No matching users found."));
+        return;
+      }
+
+      filtered.slice(0, 200).forEach((u) => {
+        const isMonetized = Boolean(u.isHostMonetized || u.isHost);
+        const banned = isUserBanned(u);
+        const tr = document.createElement("tr");
+
+        const th = document.createElement("th");
+        th.appendChild(el("div", "font-semibold text-white", u.name || "Unnamed User"));
+        const idMeta = u.username ? `@${u.username.replace(/^@/, "")} • ID: ${u.userId || "—"}` : `ID: ${u.userId || "—"} • ${u._id.slice(0, 10)}…`;
+        th.appendChild(el("div", "text-[11px] text-slate-400 font-mono", idMeta));
+        tr.appendChild(th);
+
+        const tdContact = document.createElement("td");
+        tdContact.appendChild(el("div", "text-xs text-slate-200", u.phone || u.phoneNumber || u.email || "No contact"));
+        tdContact.appendChild(el("div", "text-[11px] text-violet-300 font-mono", u.upiId ? `UPI: ${u.upiId}` : u.bankAccount ? `Bank: ${u.bankAccount}` : "No UPI / Bank"));
+        tr.appendChild(tdContact);
+
+        const tdStats = document.createElement("td");
+        tdStats.appendChild(el("div", "text-xs font-bold text-cyan-300", `💎 ${Number(u.diamonds || 0).toLocaleString("en-IN")}`));
+        tdStats.appendChild(el("div", "text-[11px] text-emerald-300", `Earnings: ${formatInr(u.earningsInr ?? u.totalEarningsInr ?? 0)}`));
+        tr.appendChild(tdStats);
+
+        const tdMon = document.createElement("td");
+        tdMon.appendChild(statusBadge(isMonetized ? "MONETIZED HOST" : "STANDARD", isMonetized ? "violet" : "slate"));
+        tr.appendChild(tdMon);
+
+        const tdSt = document.createElement("td");
+        if (banned) {
+          const isTemp = u.suspensionExpiry && u.suspensionExpiry > Date.now();
+          tdSt.appendChild(statusBadge(isTemp ? "TEMP BANNED" : "PERM BANNED", "rose"));
+          if (isTemp) tdSt.appendChild(el("div", "text-[10px] text-slate-400 mt-1", `Until ${formatTime(u.suspensionExpiry)}`));
+        } else {
+          tdSt.appendChild(statusBadge("ACTIVE", "emerald"));
+        }
+        tr.appendChild(tdSt);
+
+        const tdAct = document.createElement("td");
+        const wrap = el("div", "flex flex-wrap gap-1.5");
+
+        const btnEdit = el("button", "px-2 py-1 rounded-md text-[11px] font-semibold bg-sky-600 hover:bg-sky-500 text-white", "Edit");
+        btnEdit.type = "button";
+        btnEdit.addEventListener("click", () => openEditUserModal(u));
+
+        const btnMon = el("button", "px-2 py-1 rounded-md text-[11px] font-semibold bg-violet-600 hover:bg-violet-500 text-white", isMonetized ? "Disable Host" : "Enable Host");
+        btnMon.type = "button";
+        btnMon.addEventListener("click", async () => {
+          try {
+            await updateDoc(doc(db, "users", u._id), {
+              isHostMonetized: !isMonetized,
+              isHost: !isMonetized
+            });
+            showToast(`Updated monetization for ${u.name || u._id}.`, "success");
+          } catch (err) {
+            showToast(`Failed: ${err.message}`, "error");
+          }
+        });
+
+        const btnReset = el("button", "px-2 py-1 rounded-md text-[11px] font-semibold bg-amber-600 hover:bg-amber-500 text-white", "Reset 💎");
+        btnReset.type = "button";
+        btnReset.addEventListener("click", async () => {
+          if (await confirmAction("Reset Diamonds", `Reset diamonds balance to 0 for ${u.name || u._id}?`, "Reset Diamonds")) {
+            try {
+              await updateDoc(doc(db, "users", u._id), { diamonds: 0 });
+              showToast(`Diamonds reset for ${u.name || u._id}.`, "success");
+            } catch (err) {
+              showToast(`Failed: ${err.message}`, "error");
+            }
+          }
+        });
+
+        const btnBan = el("button", `px-2 py-1 rounded-md text-[11px] font-semibold ${banned ? "bg-emerald-700 hover:bg-emerald-600" : "bg-orange-600 hover:bg-orange-500"} text-white`, banned ? "Unban" : "Ban");
+        btnBan.type = "button";
+        btnBan.addEventListener("click", async () => {
+          if (banned) {
+            if (await confirmAction("Unban User", `Restore access for ${u.name || u._id}?`, "Unban")) {
+              try {
+                await updateDoc(doc(db, "users", u._id), {
+                  isSuspended: false,
+                  isBanned: false,
+                  suspensionReason: "",
+                  suspensionExpiry: 0
+                });
+                showToast(`User ${u.name || u._id} unbanned.`, "success");
+              } catch (err) {
+                showToast(`Failed: ${err.message}`, "error");
+              }
+            }
+          } else {
+            openBanModal(u._id, u.name || u._id);
+          }
+        });
+
+        const btnDel = el("button", "px-2 py-1 rounded-md text-[11px] font-semibold bg-rose-700 hover:bg-rose-600 text-white", "Delete");
+        btnDel.type = "button";
+        btnDel.addEventListener("click", async () => {
+          if (await confirmAction("Permanently Delete User", `PERMANENTLY delete user document "${u.name || u._id}" (${u._id}) from Firestore? This cannot be undone.`, "Delete Permanently")) {
+            try {
+              await deleteDoc(doc(db, "users", u._id));
+              showToast(`User ${u._id} permanently deleted.`, "success");
+            } catch (err) {
+              showToast(`Failed: ${err.message}`, "error");
+            }
+          }
+        });
+
+        wrap.append(btnEdit, btnMon, btnReset, btnBan, btnDel);
+        tdAct.appendChild(wrap);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+      });
+    }
+
+    document.querySelectorAll(".user-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.userFilter = btn.dataset.userFilter;
+        document.querySelectorAll(".user-filter-btn").forEach((b) => {
+          b.className = b === btn
+            ? "user-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 text-white"
+            : "user-filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#181328] text-slate-300";
+        });
+        renderUsers();
+      });
+    });
+    $("user-search").addEventListener("input", renderUsers);
+
+    // ==========================================
+    // 5. LIVE SUPPORT CHAT & HELPLINE AUTOMATION
+    // ==========================================
+    const autoReplyingChatIds = new Set();
+
+    function syncSupportSettingsUI() {
+      const online = Boolean(state.supportSettings.isAgentOnline);
+      $("support-agent-online-toggle").checked = online;
+      $("support-autoreply-toggle").checked = Boolean(state.supportSettings.autoReplyEnabled);
+      $("support-wait-message").value = state.supportSettings.autoReplyMessage || "";
+      const pill = $("support-agent-pill");
+      if (online) {
+        pill.textContent = "Agent Online";
+        pill.className = "px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50";
+      } else {
+        pill.textContent = "Agent Offline";
+        pill.className = "px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-950/70 text-rose-300 border border-rose-700/50";
+      }
+    }
+
+    async function saveSupportSettings(showFeedback = true) {
+      const next = {
+        isAgentOnline: $("support-agent-online-toggle").checked,
+        autoReplyEnabled: $("support-autoreply-toggle").checked,
+        autoReplyMessage: $("support-wait-message").value.trim() || "Thank you for contacting LiveTogather Helpline! No support agent is available right now. Please wait — an agent will reply shortly.",
+        updatedAt: Date.now()
+      };
+      state.supportSettings = next;
+      syncSupportSettingsUI();
+      try {
+        await setDoc(doc(db, "support_settings", "helpline"), next, { merge: true });
+        if (showFeedback) showToast("Helpline automation settings saved!", "success");
+      } catch (err) {
+        showToast(`Failed to save settings: ${err.message}`, "error");
+      }
+    }
+
+    async function runSupportOfflineAutomation() {
+      if (state.supportSettings.isAgentOnline || !state.supportSettings.autoReplyEnabled) return;
+      const waitMsg = state.supportSettings.autoReplyMessage || "No support agent is available right now. Please wait — an agent will reply shortly.";
+
+      for (const chat of state.supportChats) {
+        const st = (chat.status || "OPEN").toUpperCase();
+        if (st === "RESOLVED") continue;
+        const lastMsgTs = chat.updatedAt || chat.createdAt || 0;
+        const autoTs = chat.autoRepliedAt || 0;
+        if (chat.lastSenderRole === "user" && autoTs < lastMsgTs && !autoReplyingChatIds.has(chat._id)) {
+          autoReplyingChatIds.add(chat._id);
+          try {
+            const now = Date.now();
+            await addDoc(collection(db, "support_chats", chat._id, "messages"), {
+              senderId: "system_bot",
+              senderName: "Helpline Auto-Assistant",
+              senderRole: "bot",
+              text: waitMsg,
+              timestamp: now
+            });
+            await updateDoc(doc(db, "support_chats", chat._id), {
+              status: "WAITING",
+              lastMessage: waitMsg,
+              lastSenderRole: "bot",
+              autoRepliedAt: now,
+              updatedAt: now
+            });
+          } catch (err) {
+            console.warn("Auto-wait reply error:", err.message);
+          } finally {
+            autoReplyingChatIds.delete(chat._id);
+          }
+        }
+      }
+    }
+
+    function renderSupportThreads() {
+      const q = $("support-search").value.trim().toLowerCase();
+      const activeCount = state.supportChats.filter((c) => (c.status || "OPEN").toUpperCase() !== "RESOLVED").length;
+      $("badge-support").textContent = String(activeCount);
+
+      const filtered = state.supportChats.filter((c) => {
+        const st = (c.status || "OPEN").toUpperCase();
+        if (state.supportFilter === "OPEN_WAITING" && st === "RESOLVED") return false;
+        if (state.supportFilter === "WAITING" && st !== "WAITING") return false;
+        if (state.supportFilter === "RESOLVED" && st !== "RESOLVED") return false;
+        const hay = `${c.userName || ""} ${c.userId || c._id} ${c.issueCategory || ""} ${c.lastMessage || ""}`.toLowerCase();
+        return !q || hay.includes(q);
+      });
+
+      const list = $("support-threads-list");
+      list.innerHTML = "";
+      if (!filtered.length) {
+        list.appendChild(el("div", "text-center text-xs text-slate-400 py-10 px-3", "No support chats in this filter yet."));
+        return;
+      }
+
+      filtered.forEach((chat) => {
+        const isSelected = state.activeSupportChatId === chat._id;
+        const st = (chat.status || "OPEN").toUpperCase();
+        const item = el(
+          "button",
+          `w-full text-left p-2.5 rounded-xl transition border ${
+            isSelected
+              ? "bg-violet-950/60 border-violet-500/70"
+              : "bg-transparent border-transparent hover:bg-[#181328]"
+          }`
+        );
+        item.type = "button";
+
+        const top = el("div", "flex items-center justify-between gap-2");
+        const shownId = chat.displayUserId || chat.userId || chat._id;
+        top.appendChild(el("span", "text-xs font-bold text-white truncate", `${chat.userName || "User"} • ID: ${shownId}`));
+        const badgeTone = st === "RESOLVED" ? "emerald" : st === "WAITING" ? "amber" : "violet";
+        top.appendChild(statusBadge(st, badgeTone));
+        item.appendChild(top);
+
+        if (chat.issueCategory) {
+          item.appendChild(el("div", "text-[10px] font-semibold text-cyan-300 mt-0.5 truncate", `💳 ${chat.issueCategory}`));
+        }
+        item.appendChild(el("div", "text-[11px] text-slate-400 truncate mt-1", chat.lastMessage || "No messages yet"));
+
+        item.addEventListener("click", () => selectSupportChat(chat._id));
+        list.appendChild(item);
+      });
+
+      if (state.activeSupportChatId) {
+        const active = state.supportChats.find((c) => c._id === state.activeSupportChatId);
+        if (active) updateActiveSupportHeader(active);
+      }
+    }
+
+    function updateActiveSupportHeader(chat) {
+      const st = (chat.status || "OPEN").toUpperCase();
+      const shownId = chat.displayUserId || chat.userId || chat._id;
+      $("support-active-user").textContent = `${chat.userName || "User"} (ID: ${shownId})`;
+      $("support-active-meta").textContent = chat.issueCategory
+        ? `Category: ${chat.issueCategory} • UID: ${chat._id} • Status: ${st}`
+        : `UID: ${chat._id} • Status: ${st}`;
+      $("support-active-actions").classList.remove("hidden");
+      const btn = $("support-resolve-btn");
+      btn.textContent = st === "RESOLVED" ? "Reopen Chat" : "Mark Resolved";
+      btn.className = st === "RESOLVED"
+        ? "px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-700 hover:bg-amber-600 text-white"
+        : "px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-600 text-white";
+    }
+
+    function selectSupportChat(chatId) {
+      state.activeSupportChatId = chatId;
+      if (state.supportMsgUnsub) {
+        state.supportMsgUnsub();
+        state.supportMsgUnsub = null;
+      }
+      renderSupportThreads();
+      const chat = state.supportChats.find((c) => c._id === chatId);
+      if (chat) updateActiveSupportHeader(chat);
+
+      state.supportMsgUnsub = onSnapshot(
+        collection(db, "support_chats", chatId, "messages"),
+        (snap) => {
+          state.supportMessages = snap.docs
+            .map((d) => ({ _id: d.id, ...d.data() }))
+            .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+          renderSupportMessages();
+        },
+        (err) => showToast(`Failed to load messages: ${err.message}`, "error")
+      );
+    }
+
+    function renderSupportMessages() {
+      const feed = $("support-messages-feed");
+      feed.innerHTML = "";
+      if (!state.supportMessages.length) {
+        feed.appendChild(el("div", "text-center text-xs text-slate-500 py-8", "No messages in this conversation yet."));
+        return;
+      }
+      state.supportMessages.forEach((m) => {
+        const role = m.senderRole || "user";
+        const isAgent = role === "agent";
+        const isBot = role === "bot";
+        const row = el("div", `flex flex-col ${isAgent ? "items-end" : "items-start"}`);
+        const bubbleClass = isAgent
+          ? "bg-violet-600 text-white rounded-2xl rounded-br-sm"
+          : isBot
+          ? "bg-amber-950/70 border border-amber-700/50 text-amber-100 rounded-2xl rounded-bl-sm"
+          : "bg-[#1C1630] border border-[#2A2244] text-slate-100 rounded-2xl rounded-bl-sm";
+
+        const bubble = el("div", `max-w-[80%] px-3.5 py-2 text-xs leading-relaxed ${bubbleClass}`);
+        bubble.appendChild(el("div", "text-[10px] font-bold opacity-75 mb-0.5", m.senderName || (isAgent ? "Support Agent" : isBot ? "Auto-Assistant" : "User")));
+        bubble.appendChild(el("div", "", m.text || ""));
+        row.appendChild(bubble);
+        feed.appendChild(row);
+      });
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    async function sendAgentSupportReply(text) {
+      const chatId = state.activeSupportChatId;
+      if (!chatId) {
+        showToast("Please select a user conversation first.", "info");
+        return;
+      }
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const now = Date.now();
+      try {
+        await addDoc(collection(db, "support_chats", chatId, "messages"), {
+          senderId: auth.currentUser?.uid || "admin",
+          senderName: "Support Agent",
+          senderRole: "agent",
+          text: trimmed,
+          timestamp: now
+        });
+        await updateDoc(doc(db, "support_chats", chatId), {
+          status: "OPEN",
+          lastMessage: trimmed,
+          lastSenderRole: "agent",
+          unreadByAdmin: 0,
+          updatedAt: now
+        });
+        $("support-reply-input").value = "";
+      } catch (err) {
+        showToast(`Failed to send reply: ${err.message}`, "error");
+      }
+    }
+
+    $("support-save-settings-btn").addEventListener("click", () => saveSupportSettings(true));
+    $("support-agent-online-toggle").addEventListener("change", () => saveSupportSettings(false));
+    $("support-autoreply-toggle").addEventListener("change", () => saveSupportSettings(false));
+
+    $("support-reply-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendAgentSupportReply($("support-reply-input").value);
+    });
+
+    document.querySelectorAll(".support-quick-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $("support-reply-input").value = btn.dataset.quickReply || "";
+        $("support-reply-input").focus();
+      });
+    });
+
+    $("support-resolve-btn").addEventListener("click", async () => {
+      const chatId = state.activeSupportChatId;
+      if (!chatId) return;
+      const chat = state.supportChats.find((c) => c._id === chatId);
+      const nextStatus = (chat?.status || "OPEN").toUpperCase() === "RESOLVED" ? "OPEN" : "RESOLVED";
+      try {
+        await updateDoc(doc(db, "support_chats", chatId), { status: nextStatus, updatedAt: Date.now() });
+        showToast(`Chat marked as ${nextStatus}.`, "success");
+      } catch (err) {
+        showToast(`Failed: ${err.message}`, "error");
+      }
+    });
+
+    document.querySelectorAll(".support-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.supportFilter = btn.dataset.supportFilter;
+        document.querySelectorAll(".support-filter-btn").forEach((b) => {
+          b.className = b === btn
+            ? "support-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-violet-600 text-white"
+            : "support-filter-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#181328] text-slate-300";
+        });
+        renderSupportThreads();
+      });
+    });
+    $("support-search").addEventListener("input", renderSupportThreads);
+  </script>
+</body>
+</html>

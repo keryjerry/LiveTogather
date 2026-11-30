@@ -2009,6 +2009,15 @@ fun CoinStoreTopUpDialog(
     var withdrawAmountText by remember { mutableStateOf("") }
     var withdrawUpiId by remember(liveUpiId) { mutableStateOf(liveUpiId) }
     var isSubmittingWithdrawal by remember { mutableStateOf(false) }
+    var showPaymentHelpline by remember { mutableStateOf(false) }
+
+    if (showPaymentHelpline) {
+        PaymentHelplineChatDialog(
+            currentUser = currentUser,
+            db = db,
+            onDismiss = { showPaymentHelpline = false }
+        )
+    }
 
     if (checkoutPackage != null) {
         UpiPaymentCheckoutModal(
@@ -2083,13 +2092,23 @@ fun CoinStoreTopUpDialog(
                             }
                         }
 
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .background(Color(0xFF241A3A), CircleShape)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showPaymentHelpline = true },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(Color(0xFF0E2A38), CircleShape)
+                            ) {
+                                Icon(Icons.Default.SupportAgent, contentDescription = "Payment Help", tint = Color(0xFF22D3EE), modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .background(Color(0xFF241A3A), CircleShape)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
 
@@ -3436,8 +3455,9 @@ fun AdminStaffAndPowerHubSection(
 
                         Button(
                             onClick = {
-                                searchQuery = "servicesecure822@gmail.com"
-                                executeSearch("servicesecure822@gmail.com")
+                                val targetEmail = adminUser.email.ifBlank { adminUser.uid }
+                                searchQuery = targetEmail
+                                executeSearch(targetEmail)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4C1D95)),
                             shape = RoundedCornerShape(10.dp),

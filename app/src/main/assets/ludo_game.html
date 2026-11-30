@@ -984,19 +984,22 @@
       } catch(e) {}
       if (stateJson && stateJson.length > 2) {
         try {
-          const isNewRemoteState = (stateJson !== lastSyncedStateJson) && (activeIdx !== myIdx);
-          lastSyncedStateJson = stateJson;
-          const parsed = JSON.parse(stateJson);
-          if (parsed.tokens) tokens = parsed.tokens;
-          if (isNewRemoteState && parsed.event) {
-            if (parsed.event === 'CAPTURE') playNativeOrFallback('capture', 220, 0.22, 'sawtooth', 0.16);
-            else if (parsed.event === 'HOME') playNativeOrFallback('home', 880, 0.28, 'triangle', 0.16);
-            else if (parsed.event === 'MOVE') playNativeOrFallback('tak', 720, 0.055, 'triangle', 0.14);
-          }
-          if (parsed.event && parsed.event.startsWith('WIN:')) {
-            const winIdx = parseInt(parsed.event.split(':')[1] || '0', 10);
-            const winP = players.find(p => p.colorIdx === winIdx);
-            showVictoryCelebration(winP ? winP.name : COLORS[winIdx].name, COLORS[winIdx].name);
+          const isLocalBusy = isAnimatingMove || isRolling || awaitingMove;
+          const isNewRemoteState = (stateJson !== lastSyncedStateJson);
+          if (!isLocalBusy || activeIdx !== myIdx) {
+            lastSyncedStateJson = stateJson;
+            const parsed = JSON.parse(stateJson);
+            if (parsed.tokens) tokens = parsed.tokens;
+            if (isNewRemoteState && activeIdx !== myIdx && parsed.event) {
+              if (parsed.event === 'CAPTURE') playNativeOrFallback('capture', 220, 0.22, 'sawtooth', 0.16);
+              else if (parsed.event === 'HOME') playNativeOrFallback('home', 880, 0.28, 'triangle', 0.16);
+              else if (parsed.event === 'MOVE') playNativeOrFallback('tak', 720, 0.055, 'triangle', 0.14);
+            }
+            if (parsed.event && parsed.event.startsWith('WIN:')) {
+              const winIdx = parseInt(parsed.event.split(':')[1] || '0', 10);
+              const winP = players.find(p => p.colorIdx === winIdx);
+              showVictoryCelebration(winP ? winP.name : COLORS[winIdx].name, COLORS[winIdx].name);
+            }
           }
         } catch(e) {}
       }

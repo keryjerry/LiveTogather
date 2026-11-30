@@ -130,6 +130,14 @@ rules_version = '2';
 // 25. intent_categories/{catId}/rooms/{roomId} & .../members/{memberId}
 //     - Category-indexed live rooms and active member presence documents
 //
+// 26. support_settings/{settingId}
+//     - Document ID: Support setting key (e.g., helpline config)
+//     - Read: any authenticated user; Write: admin only
+//
+// 27. support_chats/{chatId} & support_chats/{chatId}/messages/{msgId}
+//     - Document ID (chatId): Owner Firebase Auth UID
+//     - Read/Write: chat owner (request.auth.uid == chatId) or admin
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -392,7 +400,7 @@ service cloud.firestore {
         data.visitorName is string &&
         data.visitorName.size() > 0 &&
         data.visitorName.size() <= 120 &&
-        (!('visitorPhoto' in data) || (data.visitorPhoto is string && data.visitorPhoto.size() <= 2048)) &&
+        (!('visitorPhoto' in data) || (data.visitorPhoto is string && data.visitorPhoto.size() <= 500000)) &&
         (!('visitorVipLevel' in data) || (data.visitorVipLevel is int && data.visitorVipLevel >= 0 && data.visitorVipLevel <= 10)) &&
         data.visitedAt is int &&
         data.visitedAt > 0;
@@ -436,7 +444,7 @@ service cloud.firestore {
         (!('giftName' in data) || (data.giftName is string && data.giftName.size() <= 120)) &&
         (!('giftEmoji' in data) || (data.giftEmoji is string && data.giftEmoji.size() <= 32)) &&
         (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
-        (!('senderPhoto' in data) || (data.senderPhoto is string && data.senderPhoto.size() <= 2048)) &&
+        (!('senderPhoto' in data) || (data.senderPhoto is string && data.senderPhoto.size() <= 500000)) &&
         (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 128)) &&
         data.timestamp is int &&
         data.timestamp > 0;
@@ -508,7 +516,7 @@ service cloud.firestore {
         data.name is string &&
         data.name.size() > 0 &&
         data.name.size() <= 120 &&
-        (!('photo' in data) || (data.photo is string && data.photo.size() <= 2048)) &&
+        (!('photo' in data) || (data.photo is string && data.photo.size() <= 500000)) &&
         data.totalDiamonds is number &&
         data.totalDiamonds >= 0 &&
         data.totalDiamonds <= 1000000000 &&
@@ -531,7 +539,7 @@ service cloud.firestore {
         (!('id' in data) || (data.id is string && data.id.size() <= 256)) &&
         (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 128)) &&
         (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
-        (!('senderPhoto' in data) || (data.senderPhoto is string && data.senderPhoto.size() <= 2048)) &&
+        (!('senderPhoto' in data) || (data.senderPhoto is string && data.senderPhoto.size() <= 500000)) &&
         (!('giftId' in data) || (data.giftId is string && data.giftId.size() <= 128)) &&
         (!('giftName' in data) || (data.giftName is string && data.giftName.size() <= 120)) &&
         (!('giftEmoji' in data) || (data.giftEmoji is string && data.giftEmoji.size() <= 32)) &&
@@ -553,7 +561,7 @@ service cloud.firestore {
         (!('targetUserId' in data) || (data.targetUserId is string && data.targetUserId == userId)) &&
         (!('id' in data) || (data.id is string && data.id.size() <= 256)) &&
         (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
-        (!('senderPhoto' in data) || (data.senderPhoto is string && data.senderPhoto.size() <= 2048)) &&
+        (!('senderPhoto' in data) || (data.senderPhoto is string && data.senderPhoto.size() <= 500000)) &&
         (!('giftId' in data) || (data.giftId is string && data.giftId.size() <= 128)) &&
         (!('giftName' in data) || (data.giftName is string && data.giftName.size() <= 120)) &&
         (!('giftEmoji' in data) || (data.giftEmoji is string && data.giftEmoji.size() <= 32)) &&
@@ -563,6 +571,34 @@ service cloud.firestore {
         (!('creatorDiamonds' in data) || (data.creatorDiamonds is number && data.creatorDiamonds >= 0 && data.creatorDiamonds <= 100000000)) &&
         (!('earningsInr' in data) || (data.earningsInr is number && data.earningsInr >= 0 && data.earningsInr <= 100000000)) &&
         (!('timestamp' in data) || (data.timestamp is int && data.timestamp > 0));
+    }
+
+    // Domain validator for support_chats/{chatId}
+    function isValidSupportChat(data, chatId) {
+      return data is map &&
+        data.keys().size() <= 40 &&
+        (!('userId' in data) || (data.userId is string && data.userId == chatId)) &&
+        (!('userName' in data) || (data.userName is string && data.userName.size() <= 120)) &&
+        (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 254)) &&
+        (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 1000)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 64));
+    }
+
+    // Domain validator for support_chats/{chatId}/messages/{msgId}
+    function isValidSupportChatMessage(data) {
+      return data is map &&
+        data.keys().size() <= 30 &&
+        (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 128 && (data.senderId == request.auth.uid || isAdmin()))) &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
+        (!('text' in data) || (data.text is string && data.text.size() <= 5000)) &&
+        (!('message' in data) || (data.message is string && data.message.size() <= 5000)) &&
+        (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 500000)) &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500000)) &&
+        (isAdmin() || (
+          data.get('isFromAdmin', false) == false &&
+          data.get('isAdmin', false) == false &&
+          data.get('senderRole', 'user') != 'admin'
+        ));
     }
 
     // ===============================================================
@@ -707,6 +743,11 @@ service cloud.firestore {
           request.resource.data.senderId == request.auth.uid &&
           isValidGiftEarningsHistory(request.resource.data, userId);
         allow update, delete: if isAdmin();
+      }
+
+      // Full admin read/write access across all user subcollections
+      match /{document=**} {
+        allow read, write: if isAdmin();
       }
     }
 
@@ -939,6 +980,11 @@ service cloud.firestore {
           get(/databases/$(database)/documents/rooms/$(roomId)).data.get('hostId', '') == request.auth.uid
         );
       }
+
+      // Full admin read/write access across all room subcollections
+      match /{document=**} {
+        allow read, write: if isAdmin();
+      }
     }
 
     // ===============================================================
@@ -1141,6 +1187,51 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['uid']) &&
           isValidEventReminder(request.resource.data, uid);
         allow delete: if isOwner(uid) || isAdmin();
+      }
+    }
+
+    // ===============================================================
+    // Hosts & Payouts (Admin Dashboard & Payout Management)
+    // ===============================================================
+
+    match /hosts/{hostId} {
+      allow read: if isOwner(hostId) || isAdmin();
+      allow write: if isAdmin();
+
+      match /{document=**} {
+        allow read: if isOwner(hostId) || isAdmin();
+        allow write: if isAdmin();
+      }
+    }
+
+    match /payouts/{payoutId} {
+      allow read, write: if isAdmin();
+
+      match /{document=**} {
+        allow read, write: if isAdmin();
+      }
+    }
+
+    // ===============================================================
+    // Payment Helpline Live Chat & Support Settings
+    // ===============================================================
+
+    match /support_settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /support_chats/{chatId} {
+      allow read: if isOwner(chatId) || isAdmin();
+      allow create, update: if (isOwner(chatId) || isAdmin()) &&
+        isValidSupportChat(request.resource.data, chatId);
+      allow delete: if isOwner(chatId) || isAdmin();
+
+      match /messages/{msgId} {
+        allow read: if isOwner(chatId) || isAdmin();
+        allow create, update: if (isOwner(chatId) || isAdmin()) &&
+          isValidSupportChatMessage(request.resource.data);
+        allow delete: if isOwner(chatId) || isAdmin();
       }
     }
 

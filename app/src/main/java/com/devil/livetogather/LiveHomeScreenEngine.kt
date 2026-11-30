@@ -1825,6 +1825,21 @@ fun CommunityMomentCard(
         mutableStateOf(moment.likedByUsers.contains(currentUserId))
     }
     var currentLikes by remember(moment.likes) { mutableStateOf(moment.likes) }
+    val db = remember { com.google.firebase.firestore.FirebaseFirestore.getInstance() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var isFollowingAuthor by remember(moment.userId, currentUserId) { mutableStateOf(false) }
+
+    DisposableEffect(moment.userId, currentUserId) {
+        if (currentUserId.isBlank() || moment.userId.isBlank() || moment.userId == currentUserId) {
+            return@DisposableEffect onDispose {}
+        }
+        val reg = db.collection("users").document(currentUserId)
+            .collection("following").document(moment.userId)
+            .addSnapshotListener { snap, _ ->
+                isFollowingAuthor = snap != null && snap.exists()
+            }
+        onDispose { reg.remove() }
+    }
 
     Box(
         modifier = Modifier
@@ -1890,15 +1905,47 @@ fun CommunityMomentCard(
                     }
                 }
 
-                Button(
-                    onClick = onSelectProfile,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899).copy(alpha = 0.25f)),
-                    border = BorderStroke(1.dp, Color(0xFFEC4899).copy(alpha = 0.5f)),
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier.height(24.dp)
-                ) {
-                    Text("+ Follow", color = Color(0xFFF472B6), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                if (moment.userId.isNotBlank() && moment.userId != currentUserId) {
+                    Button(
+                        onClick = {
+                            if (currentUserId.isBlank()) return@Button
+                            if (isFollowingAuthor) {
+                                isFollowingAuthor = false
+                                db.collection("users").document(currentUserId).collection("following").document(moment.userId).delete()
+                                db.collection("users").document(moment.userId).collection("followers").document(currentUserId).delete()
+                                db.collection("users").document(currentUserId).update("followingCount", com.google.firebase.firestore.FieldValue.increment(-1))
+                                db.collection("users").document(moment.userId).update("followerCount", com.google.firebase.firestore.FieldValue.increment(-1))
+                                android.widget.Toast.makeText(context, "Unfollowed ${moment.userName}", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                isFollowingAuthor = true
+                                val now = System.currentTimeMillis()
+                                db.collection("users").document(currentUserId).collection("following").document(moment.userId)
+                                    .set(mapOf("uid" to moment.userId, "name" to moment.userName, "photo" to moment.userPhoto, "timestamp" to now))
+                                db.collection("users").document(moment.userId).collection("followers").document(currentUserId)
+                                    .set(mapOf("uid" to currentUserId, "timestamp" to now))
+                                db.collection("users").document(currentUserId).update("followingCount", com.google.firebase.firestore.FieldValue.increment(1))
+                                db.collection("users").document(moment.userId).update("followerCount", com.google.firebase.firestore.FieldValue.increment(1))
+                                android.widget.Toast.makeText(context, "Following ${moment.userName}!", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isFollowingAuthor) Color(0xFF10B981).copy(alpha = 0.25f) else Color(0xFFEC4899).copy(alpha = 0.25f)
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isFollowingAuthor) Color(0xFF10B981).copy(alpha = 0.6f) else Color(0xFFEC4899).copy(alpha = 0.5f)
+                        ),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(24.dp)
+                    ) {
+                        Text(
+                            text = if (isFollowingAuthor) "✓ Following" else "+ Follow",
+                            color = if (isFollowingAuthor) Color(0xFF34D399) else Color(0xFFF472B6),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 

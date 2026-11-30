@@ -5317,6 +5317,7 @@ fun ProfileScreenContent(
     val receivedGiftsList = remember { mutableStateListOf<Map<String, Any>>() }
     var showVisitorsModal by remember { mutableStateOf(false) }
     var showReceivedGiftsModal by remember { mutableStateOf(false) }
+    var showPaymentHelplineFromProfile by remember { mutableStateOf(false) }
     LaunchedEffect(currentUser.uid) {
         if (currentUser.uid.isNotBlank()) {
             db.collection("users").document(currentUser.uid)
@@ -5572,6 +5573,19 @@ fun ProfileScreenContent(
                     }
                 }
 
+                // Payment Helpline Quick Button (Easy 1-Tap Access)
+                Surface(
+                    color = Color(0xFF0E2A38).copy(alpha = 0.85f),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.7f)),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.size(34.dp).clickable { showPaymentHelplineFromProfile = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.SupportAgent, contentDescription = "Payment Help", tint = Color(0xFF22D3EE), modifier = Modifier.size(18.dp))
+                    }
+                }
+
                 // Settings Button (3D Transparent)
                 Surface(
                     color = Color.Black.copy(alpha = 0.45f),
@@ -5588,6 +5602,13 @@ fun ProfileScreenContent(
         }
 
         val profileScreenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+        if (showPaymentHelplineFromProfile) {
+            PaymentHelplineChatDialog(
+                currentUser = currentUser,
+                db = db,
+                onDismiss = { showPaymentHelplineFromProfile = false }
+            )
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -5826,12 +5847,19 @@ fun ProfileScreenContent(
                                     Spacer(modifier = Modifier.height(4.dp))
                                     val isCoupleBondForText = activeCoupleBond.bondType.equals("couple", ignoreCase = true) || activeCoupleBond.bondType.equals("love", ignoreCase = true) || activeCoupleBond.bondType.equals("proposal", ignoreCase = true)
                                     if (isCoupleBondForText) {
-                                        Text(
-                                            text = "❤️ ${currentUser.name} & $pName ❤️",
-                                            color = Color(0xFFFFD700),
-                                            fontSize = 14.5.sp,
-                                            fontWeight = FontWeight.Black
-                                        )
+                                        Surface(
+                                            color = Color(0xFF141122).copy(alpha = 0.85f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(0.8.dp, Color(0xFFFFD700).copy(alpha = 0.6f))
+                                        ) {
+                                            Text(
+                                                text = "❤️ ${currentUser.name} & $pName ❤️",
+                                                color = Color(0xFFFFD700),
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                            )
+                                        }
                                         Text(
                                             text = "💍 Royal Couple • Lv.$cLevel",
                                             color = Color(0xFFFF4081),
@@ -5918,12 +5946,19 @@ fun ProfileScreenContent(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = name,
-                                                color = if (vipLvl > 0) Color(0xFFB45309) else Color(0xFF1B1433),
-                                                fontSize = 18.sp,
-                                                fontWeight = FontWeight.Black
-                                            )
+                                            Surface(
+                                                color = Color(0xFF141122).copy(alpha = 0.88f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(0.8.dp, if (vipLvl > 0) Color(0xFFFFD700).copy(alpha = 0.6f) else Color.White.copy(alpha = 0.25f))
+                                            ) {
+                                                Text(
+                                                    text = name,
+                                                    color = if (vipLvl > 0) Color(0xFFFFD700) else Color.White,
+                                                    fontSize = 17.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                )
+                                            }
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Surface(
                                                 color = when {
@@ -6413,19 +6448,19 @@ fun ProfileScreenContent(
                                     }
                                 }
 
-                                // Bio Quote Pill (Frosted White Glass matching reference screenshot)
+                                // Bio Quote Pill (High-Contrast Dark Obsidian Glass so text is 100% readable)
                                 if (currentUser.bio.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Surface(
-                                        color = Color.White.copy(alpha = 0.65f),
+                                        color = Color(0xFF141122).copy(alpha = 0.88f),
                                         shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.88f)),
+                                        border = BorderStroke(1.dp, Color(0xFFFFD700).copy(alpha = 0.45f)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
                                             text = "❝ ${currentUser.bio} ❞",
-                                            color = Color(0xFF334155),
-                                            fontSize = 11.5.sp,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
                                             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                                             fontWeight = FontWeight.Medium,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -9780,6 +9815,7 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
+    var showPaymentHelplineChat by remember { mutableStateOf(false) }
 
     // Existing settings state (100% preserved)
     var hasBio by remember { mutableStateOf(user.hasBio) }
@@ -11108,6 +11144,62 @@ fun SettingsDialog(
 
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
+                            text = "Payment Support",
+                            color = goldPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Surface(
+                            color = cardObsidian,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, goldBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { showPaymentHelplineChat = true },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.SupportAgent,
+                                            contentDescription = null,
+                                            tint = Color(0xFF22D3EE),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column {
+                                            Text(
+                                                text = "💳 Payment Helpline (Live Chat)",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            )
+                                            Text(
+                                                text = "Failed payments, withdrawals, UPI & refund help",
+                                                color = mutedText,
+                                                fontSize = 11.5.sp
+                                            )
+                                        }
+                                    }
+
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                                        contentDescription = null,
+                                        tint = goldPrimary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
                             text = "Legal & Policies",
                             color = goldPrimary,
                             fontSize = 15.sp,
@@ -11170,6 +11262,14 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+
+    if (showPaymentHelplineChat) {
+        PaymentHelplineChatDialog(
+            currentUser = user,
+            db = db,
+            onDismiss = { showPaymentHelplineChat = false }
+        )
     }
 
     if (showCountryEditModal) {

@@ -185,7 +185,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                     PolicyMetaItem(label = "Organization", value = "AYAD Creations")
                     PolicyMetaItem(label = "Official Website", value = "ayadcreation.online")
                     PolicyMetaItem(label = "Lead Developer", value = "MD Dilshad Warsi")
-                    PolicyMetaItem(label = "Official Inquiries", value = "servicesecure822@gmail.com")
+                    PolicyMetaItem(label = "Support Channel", value = "In-App Payment Helpline & ayadcreation.online")
                     PolicyMetaItem(label = "Effective Date", value = "November 12, 2026")
                     PolicyMetaItem(label = "Platform", value = "Android (Native Compose)")
                 }
@@ -685,17 +685,6 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Email, contentDescription = null, tint = PolicyGold, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "servicesecure822@gmail.com",
-                                color = PolicyGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Subject: \"LiveTogather Data Deletion Request\"\nInclude your registered display name or UID. Deletion requests are processed and verified within 48 to 72 business hours.",
@@ -731,7 +720,7 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                         PolicyContactRow(icon = Icons.Default.Business, label = "Publishing Organization", value = "AYAD Creations")
                         PolicyContactRow(icon = Icons.Default.Language, label = "Official Website", value = "https://ayadcreation.online")
                         PolicyContactRow(icon = Icons.Default.Person, label = "Lead Developer & Grievance Officer", value = "MD Dilshad Warsi")
-                        PolicyContactRow(icon = Icons.Default.Email, label = "Official Grievance Email", value = "servicesecure822@gmail.com")
+                        PolicyContactRow(icon = Icons.Default.Language, label = "Grievance & Support Portal", value = "https://ayadcreation.online (In-App Helpline)")
                         PolicyContactRow(icon = Icons.Default.Event, label = "Policy Effective Date", value = "November 12, 2026")
                         PolicyContactRow(icon = Icons.Default.Gavel, label = "Legal Status", value = "Binding Digital Privacy Agreement")
                     }

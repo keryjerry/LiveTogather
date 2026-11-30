@@ -1348,100 +1348,11 @@ fun FifteenMicOfficialGalaStageSection(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // TOP STAGE ROW: Seat 0 (Main Host Crown) + Dual-Mode Indicator/Toggle + Custom MegaStar Equalizer
-        Surface(
-            color = Color.Black.copy(alpha = 0.28f),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Left: Seat 0 (Main Host)
-                val hostSeat = seatAt(0)
-                MicSeatView(
-                    seat = hostSeat,
-                    isCurrentSelf = hostSeat.uid.isNotEmpty() && hostSeat.uid == currentUserId,
-                    isLocalTalking = isLocalTalking,
-                    isHost = isHost,
-                    allProfiles = allProfiles,
-                    userActiveFrame = userActiveFrame,
-                    userActiveMicEffect = userActiveMicEffect,
-                    reactionEmoji = activeEmojiReactions[hostSeat.uid],
-                    categorySeatEmoji = if (isVideoMode) "📹" else "👑",
-                    categorySeatLabel = if (isVideoMode) "Video Host" else "Host",
-                    onClick = { onSeatClick(hostSeat) },
-                    onProfileClick = onProfileClick?.let { callback -> { callback(hostSeat) } }
-                )
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Right: Dual-Mode Audio/Video Control + MegaStar Gala Equalizer
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = if (isVideoMode) Color(0xFF06B6D4).copy(alpha = 0.28f) else Color(0xFFF59E0B).copy(alpha = 0.26f),
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(0.9.dp, if (isVideoMode) Color(0xFF22D3EE) else Color(0xFFFBBF24))
-                        ) {
-                            Text(
-                                text = if (isVideoMode) "📹 VIDEO + 15-MIC STAGE" else "🎙️ 15-MIC GALA STAGE",
-                                color = Color.White,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-
-                        if (isHost && onToggleRoomMode != null) {
-                            Surface(
-                                color = Color.White.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.35f)),
-                                modifier = Modifier.clickable { onToggleRoomMode() }
-                            ) {
-                                Text(
-                                    text = if (isVideoMode) "🎙️ Switch Audio" else "📹 Switch Video",
-                                    color = Color(0xFFFDE047),
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    DenseGalaAudioEqualizer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.42f))
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        barCount = 36,
-                        styleTheme = themeStyle
-                    )
-                }
-            }
-        }
-
-        // 16 GUEST MICS IN 4 CLEAN ROWS OF 4 (4x4 = 16 Guest Mics + 1 Host Crown = 17 Total Mics, ZERO avatar/wing overlap!)
-        val guestRows = listOf(1..4, 5..8, 9..12, 13..16)
-        guestRows.forEach { range ->
+        // 16 MICS IN 4 CLEAN ROWS OF 4 (Seat 0 = Host 👑 + 15 Guest Mics = 16 Total Mics, leaving full space for comments below!)
+        val stageRows = listOf(0..3, 4..7, 8..11, 12..15)
+        stageRows.forEach { range ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1458,8 +1369,9 @@ fun FifteenMicOfficialGalaStageSection(
                         userActiveFrame = userActiveFrame,
                         userActiveMicEffect = userActiveMicEffect,
                         reactionEmoji = activeEmojiReactions[seat.uid],
-                        categorySeatEmoji = "🎙️",
-                        categorySeatLabel = "Mic $idx",
+                        categorySeatEmoji = if (idx == 0) (if (isVideoMode) "📹" else "👑") else "🎙️",
+                        categorySeatLabel = if (idx == 0) (if (isVideoMode) "Video Host" else "Host") else "Mic ${idx + 1}",
+                        sofaDrawableRes = R.drawable.ic_megastar_sofa_cherry_rose,
                         onClick = { onSeatClick(seat) },
                         onProfileClick = onProfileClick?.let { callback -> { callback(seat) } }
                     )

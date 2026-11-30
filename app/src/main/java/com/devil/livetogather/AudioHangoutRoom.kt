@@ -390,6 +390,28 @@ fun LiveRoomPkBattleArena(
     val elapsedMs = (currentTimeMs - room.pkStartTime).coerceAtLeast(0L)
     val remainingSec = ((totalDurationMs - elapsedMs) / 1000L).coerceAtLeast(0L)
     val isPkEnded = remainingSec <= 0L || room.pkStatus == "ended"
+    val isLastTenSeconds = !isPkEnded && remainingSec in 1L..10L
+
+    // Last 10-second Tick-Tick-Tick-Tick clock sound on PK Battle
+    val tickToneGen = remember {
+        try {
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 75)
+        } catch (_: Exception) {
+            null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            try { tickToneGen?.release() } catch (_: Exception) {}
+        }
+    }
+    LaunchedEffect(remainingSec, isPkEnded) {
+        if (!isPkEnded && remainingSec in 1L..10L) {
+            try {
+                tickToneGen?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 70)
+            } catch (_: Exception) {}
+        }
+    }
 
     val timerFormatted = String.format("%02d:%02d", remainingSec / 60, remainingSec % 60)
 
@@ -407,12 +429,16 @@ fun LiveRoomPkBattleArena(
         label = "flame_scale"
     )
 
-    if (isMinimized) {
+    if (isMinimized && !isPkEnded) {
         // COMPACT FLOATING DRAGGABLE PK BATTLE PILL (Expandable on tap)
         Surface(
             color = Color(0xFF140D1E).copy(alpha = 0.96f),
             shape = RoundedCornerShape(50),
-            border = BorderStroke(1.5.dp, Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFFFFD700), Color(0xFFFF1744)))),
+            border = BorderStroke(
+                1.5.dp,
+                if (isLastTenSeconds) Brush.horizontalGradient(listOf(Color(0xFFFFD700), Color(0xFFFF1744)))
+                else Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFFFFD700), Color(0xFFFF1744)))
+            ),
             shadowElevation = 12.dp,
             modifier = modifier.clickable { onToggleMinimized?.invoke() }
         ) {
@@ -435,7 +461,13 @@ fun LiveRoomPkBattleArena(
                     )
                 }
                 Text("%,d".format(scoreBlue), color = Color(0xFF00E5FF), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                Text("⚔️ $timerFormatted", color = Color(0xFFFFD700), fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                Text(
+                    text = if (isLastTenSeconds) "⏰ ${remainingSec}s" else "⚔️ $timerFormatted",
+                    color = if (isLastTenSeconds) Color(0xFFFF5252) else Color(0xFFFFD700),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = if (isLastTenSeconds) Modifier.scale(flameScale) else Modifier
+                )
                 Text("%,d".format(scoreRed), color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                 Box(
                     modifier = Modifier
@@ -494,19 +526,62 @@ fun LiveRoomPkBattleArena(
                 }
 
                 Surface(
-                    color = Color.Black.copy(alpha = 0.75f),
+                    color = Color.Black.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFFFF9100), Color(0xFFFF1744))))
+                    border = BorderStroke(
+                        1.2.dp,
+                        if (isLastTenSeconds) Brush.horizontalGradient(listOf(Color(0xFFFFD700), Color(0xFFFF1744)))
+                        else Brush.horizontalGradient(listOf(Color(0xFFFF9100), Color(0xFFFF1744)))
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("🔥", fontSize = 11.sp, modifier = Modifier.scale(flameScale))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        if (isLastTenSeconds) {
+                            Box(
+                                modifier = Modifier.size(22.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val sweep = (remainingSec.toFloat() / 10f).coerceIn(0f, 1f) * 360f
+                                androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawArc(
+                                        color = Color(0x33FFFFFF),
+                                        startAngle = 0f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.4.dp.toPx())
+                                    )
+                                    drawArc(
+                                        color = Color(0xFFFF5252),
+                                        startAngle = -90f,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                            width = 2.6.dp.toPx(),
+                                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                        )
+                                    )
+                                }
+                                Text(
+                                    text = "$remainingSec",
+                                    color = Color(0xFFFFD700),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(5.dp))
+                        } else {
+                            Text("🔥", fontSize = 11.sp, modifier = Modifier.scale(flameScale))
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         Text(
-                            text = if (isPkEnded) "PK OVER" else "PK $timerFormatted",
-                            color = Color(0xFFFFD700),
+                            text = when {
+                                isPkEnded -> "🏆 PK WINNER!"
+                                isLastTenSeconds -> "FINAL ${remainingSec}s"
+                                else -> "PK $timerFormatted"
+                            },
+                            color = if (isLastTenSeconds) Color(0xFFFF5252) else Color(0xFFFFD700),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -797,6 +872,49 @@ fun LiveRoomPkBattleArena(
                             modifier = Modifier.height(24.dp).padding(top = 2.dp)
                         ) {
                             Text("🔥 Boost Red", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (isPkEnded) {
+                val winnerText = when {
+                    scoreBlue > scoreRed -> "🏆 WINNER: ${room.pkHost1Name.ifBlank { "Blue Team" }} (${"%,d".format(scoreBlue)} pts)"
+                    scoreRed > scoreBlue -> "🏆 WINNER: ${room.pkHost2Name.ifBlank { "Red Team" }} (${"%,d".format(scoreRed)} pts)"
+                    else -> "🤝 PK DRAW! Both teams tied at ${"%,d".format(scoreBlue)} pts"
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = Color(0xFF2B1808).copy(alpha = 0.95f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, BrandGold),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = winnerText,
+                            color = BrandGold,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isHost) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = onEndPk,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1744)),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.height(26.dp)
+                            ) {
+                                Text("Close PK", color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -5696,7 +5814,11 @@ fun RoomSettingsDialog(
                                             val offlineUpdates = mapOf<String, Any>(
                                                 "isHostLive" to false,
                                                 "isLive" to false,
+                                                "isEnded" to true,
                                                 "isSetOfflineByHost" to true,
+                                                "isPlaying" to false,
+                                                "isWatchPartyActive" to false,
+                                                "watchPartyIsPlaying" to false,
                                                 "statusMessage" to "Host has closed the room"
                                             )
                                             db.collection("rooms").document(room.id).update(offlineUpdates)
@@ -6075,40 +6197,24 @@ fun RoomSettingsDialog(
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(ROOM_THEME_PRESETS) { preset ->
-                                        val isCinemaPreset = preset.imageUrl == WatchPartyCinemaEngine.CINEMA_THEME_ID
-                                        val isCinemaLocked = isCinemaPreset && !WatchPartyCinemaEngine.canUnlockCinemaWatchParty(currentUser, currentRoomLevel)
+                                    items(
+                                        ROOM_THEME_PRESETS.filter {
+                                            it.imageUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID &&
+                                                it.imageUrl != "vip_royal_stage"
+                                        }
+                                    ) { preset ->
                                         val isCurrent = room.banner_image_url == preset.imageUrl
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier.clickable {
-                                                if (isCinemaLocked) {
-                                                    Toast.makeText(context, "🔒 Royal Blue Cinema unlocks at Room Level 5!", Toast.LENGTH_SHORT).show()
-                                                    return@clickable
-                                                }
                                                 onUpdateTheme(preset.imageUrl)
-                                                if (isCinemaPreset) {
-                                                    WatchPartyCinemaEngine.updateRoomWatchPartyState(
-                                                        db = db,
-                                                        room = room,
-                                                        isActive = true,
-                                                        updatedBy = currentUser.name.ifBlank { "Host" }
+                                                db.collection("rooms").document(room.id).update(
+                                                    "banner_image_url", preset.imageUrl
+                                                )
+                                                if (room.category.isNotBlank()) {
+                                                    db.collection("intent_categories").document(room.category).collection("rooms").document(room.id).update(
+                                                        "banner_image_url", preset.imageUrl
                                                     )
-                                                } else {
-                                                    db.collection("rooms").document(room.id).update(
-                                                        mapOf(
-                                                            "banner_image_url" to preset.imageUrl,
-                                                            "isWatchPartyActive" to false
-                                                        )
-                                                    )
-                                                    if (room.category.isNotBlank()) {
-                                                        db.collection("intent_categories").document(room.category).collection("rooms").document(room.id).update(
-                                                            mapOf(
-                                                                "banner_image_url" to preset.imageUrl,
-                                                                "isWatchPartyActive" to false
-                                                            )
-                                                        )
-                                                    }
                                                 }
                                                 Toast.makeText(context, "Theme set to: ${preset.name}", Toast.LENGTH_SHORT).show()
                                             }
@@ -6131,17 +6237,6 @@ fun RoomSettingsDialog(
                                                         ),
                                                     contentScale = ContentScale.Crop
                                                 )
-                                                if (isCinemaLocked) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .fillMaxSize()
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(Color.Black.copy(alpha = 0.55f)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Text("🔒 Lv.5", color = Color(0xFFFFD700), fontSize = 9.sp, fontWeight = FontWeight.Black)
-                                                    }
-                                                }
                                             }
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(
@@ -7087,8 +7182,11 @@ fun AudioHangoutRoomDialog(
                     if (latest != null) {
                         val now = System.currentTimeMillis()
                         if (now - latest.timestamp < 15000L && latest.id.isNotBlank() && latest.id != lastPlayedGiftEventId && latest.id != activeGiftEvent?.id) {
-                            lastPlayedGiftEventId = latest.id
-                            activeGiftEvent = latest
+                            val isPlayingVideoGift = activeGiftEvent?.animationType.equals("video_mp4", ignoreCase = true)
+                            if (!isPlayingVideoGift || latest.senderId == currentUser.uid) {
+                                lastPlayedGiftEventId = latest.id
+                                activeGiftEvent = latest
+                            }
                         }
                     }
                 }
@@ -7407,7 +7505,7 @@ fun AudioHangoutRoomDialog(
                 val newest = newArrivals.last()
                 entranceNotificationUser = newest.name
                 val arrivalProfile = allProfiles.find { it.uid == newest.uid || it.name.equals(newest.name, true) }
-                if (arrivalProfile != null && arrivalProfile.activeEntranceVideo.isNotBlank()) {
+                if (arrivalProfile != null && arrivalProfile.activeEntranceVideo.isNotBlank() && activeGiftEvent == null) {
                     val vidKey = arrivalProfile.activeEntranceVideo
                     activeGiftEvent = GiftEvent(
                         id = UUID.randomUUID().toString(),
@@ -7465,8 +7563,10 @@ fun AudioHangoutRoomDialog(
                     "isHostLive" to false,
                     "isEnded" to true,
                     "endedAt" to System.currentTimeMillis(),
-                    "statusMessage" to "Room session closed by host",
-                    "isPlaying" to false
+                    "statusMessage" to "Host has closed the room",
+                    "isPlaying" to false,
+                    "isWatchPartyActive" to false,
+                    "watchPartyIsPlaying" to false
                 )
                 db.collection("rooms").document(room.id).update(closeUpdates)
                 if (room.category.isNotBlank()) {
@@ -7850,22 +7950,32 @@ fun AudioHangoutRoomDialog(
                         (it.uid == targetHostId || it.role == "host" || it.uid in updated.adminUserIds) &&
                             (it.joinedAt == 0L || (now - it.joinedAt <= roomInactivityLimitMs))
                     }
-                    val isRoomClosed = isSetOfflineByHost || !isLive || isEnded || isHeartbeatExpired || (!isHostLive && !hasAdminPresent)
+                    val isExplicitlyClosedByHost = isSetOfflineByHost || isEnded || !isLive
+                    val isRoomClosed = isExplicitlyClosedByHost || isHeartbeatExpired || (!isHostLive && !hasAdminPresent)
 
-                    if (isRoomClosed && !isUserHost && !isUserAdmin) {
+                    if ((isExplicitlyClosedByHost && !isUserHost) || (isRoomClosed && !isUserHost && !isUserAdmin)) {
                         if (isHeartbeatExpired) {
                             val closeMap = mapOf<String, Any>(
                                 "isLive" to false,
                                 "isHostLive" to false,
                                 "isEnded" to true,
                                 "isPlaying" to false,
+                                "isWatchPartyActive" to false,
                                 "watchPartyIsPlaying" to false,
                                 "statusMessage" to "Room is closed"
                             )
                             db.collection("rooms").document(room.id).update(closeMap)
                         }
-                        Toast.makeText(context, "🚫 Room is closed • Host & Admin are offline", Toast.LENGTH_LONG).show()
+                        val closedMsg = updated.statusMessage.takeIf { it.isNotBlank() } ?: "Host has closed the room"
+                        Toast.makeText(context, "🚫 $closedMsg", Toast.LENGTH_LONG).show()
+                        AppNotificationHelper.showSystemNotification(
+                            context = context,
+                            title = "Room Closed",
+                            message = closedMsg,
+                            isPurchaseAlert = false
+                        )
                         AudioPlayerManager.pause()
+                        com.devil.livetogather.agora.AgoraVoiceManager.leaveRoom()
                         onDismiss()
                         return@addSnapshotListener
                     }
@@ -7984,8 +8094,12 @@ fun AudioHangoutRoomDialog(
                         return@addSnapshotListener
                     }
 
-                    if (activeMembers.none { it.uid == currentUser.uid }) {
-                        activeMembers.add(currentMember)
+                    if (activeMembers.none { it.uid == currentUser.uid } && currentUser.uid.isNotBlank()) {
+                        val refreshedMember = currentMember.copy(joinedAt = System.currentTimeMillis())
+                        activeMembers.add(refreshedMember)
+                        db.collection("rooms").document(room.id)
+                            .collection("members").document(currentUser.uid)
+                            .set(refreshedMember)
                     }
                 }
             }
@@ -8346,9 +8460,17 @@ fun AudioHangoutRoomDialog(
                 ?: getEventThemeDrawableRes(room.eventThemeStyle)
             val isCustomTheme = room.banner_image_url.isNotBlank() && room.banner_image_url != "vip_royal_stage"
             val isVipRoom = !isCustomTheme && hdEventDrawable == 0 && (room.isVipRoom || room.category.equals("vip_room", ignoreCase = true) || room.title.contains("VIP", ignoreCase = true) || room.privacy.equals("vip_only", ignoreCase = true) || room.banner_image_url == "vip_royal_stage")
+            val is15MicStage = room.category.equals("official_event", ignoreCase = true) ||
+                room.category.equals("mega_star_gala", ignoreCase = true) ||
+                room.title.contains("15-Mic", ignoreCase = true) ||
+                room.title.contains("Gala", ignoreCase = true) ||
+                room.roomName.contains("15-Mic", ignoreCase = true) ||
+                micSeats.size >= 15
             val wallpaperModel: Any = when {
                 hdEventDrawable != 0 -> hdEventDrawable
                 room.banner_image_url == "vip_royal_stage" || (isVipRoom && room.banner_image_url.isBlank()) -> R.drawable.vip_royal_stage
+                is15MicStage -> R.drawable.bg_megastar_gold_black
+                !is15MicStage && !isVipRoom && !WatchPartyCinemaEngine.isCinemaWatchPartyActive(room) -> R.drawable.bg_audio_obsidian_neon
                 room.banner_image_url.isNotBlank() -> room.banner_image_url
                 room.category.isNotBlank() -> getCategoryBanner(room.category).ifBlank { "https://images.unsplash.com/photo-1578683010236-d716f9a3f461" }
                 else -> "https://images.unsplash.com/photo-1578683010236-d716f9a3f461"
@@ -8525,6 +8647,22 @@ fun AudioHangoutRoomDialog(
                                                                 db.collection("rooms").document(room.id).collection("followers").document(currentUser.uid).set(record)
                                                                     .addOnSuccessListener {
                                                                         db.collection("rooms").document(room.id).update("roomFollowerCount", FieldValue.increment(1))
+                                                                        val followCommentId = UUID.randomUUID().toString()
+                                                                        val followerDisplayName = currentUser.name.ifBlank { "Member" }
+                                                                        val followComment = LiveRoomComment(
+                                                                            id = followCommentId,
+                                                                            roomId = room.id,
+                                                                            userId = currentUser.uid,
+                                                                            userName = followerDisplayName,
+                                                                            userPhoto = currentUser.photo,
+                                                                            tier = "Follow",
+                                                                            message = "⭐ $followerDisplayName followed the room!",
+                                                                            timestamp = System.currentTimeMillis(),
+                                                                            vipLevel = currentUser.getVipLevel()
+                                                                        )
+                                                                        db.collection("rooms").document(room.id)
+                                                                            .collection("live_comments").document(followCommentId)
+                                                                            .set(followComment)
                                                                     }
                                                                     .addOnFailureListener { err ->
                                                                         isFollowingHost = false
@@ -9002,16 +9140,16 @@ fun AudioHangoutRoomDialog(
                         micSeats.size >= 15
 
                     val stageSeats = if (micSeats.isNotEmpty()) {
-                        if (is15MicRoom && micSeats.size < 17) {
+                        if (is15MicRoom && micSeats.size < 16) {
                             val existingMap = micSeats.associateBy { it.seatIndex }
-                            (0..16).map { idx ->
+                            (0..15).map { idx ->
                                 existingMap[idx] ?: if (idx == 0) MicSeat(seatIndex = 0, label = "Host 👑", uid = targetHostId, name = hostName, photo = hostPhoto, role = "host")
-                                else MicSeat(seatIndex = idx, label = "Mic $idx", uid = "", name = "", photo = "", role = "speaker")
+                                else MicSeat(seatIndex = idx, label = "Mic ${idx + 1}", uid = "", name = "", photo = "", role = "speaker")
                             }
                         } else micSeats
-                    } else (0 until (if (is15MicRoom) 17 else 12)).map { idx ->
+                    } else (0 until (if (is15MicRoom) 16 else 12)).map { idx ->
                         if (idx == 0) MicSeat(seatIndex = 0, label = "Host 👑", uid = targetHostId, name = hostName, photo = hostPhoto, role = "host")
-                        else MicSeat(seatIndex = idx, label = if (is15MicRoom) "Mic $idx" else "Mic ${idx + 1}", uid = "", name = "", photo = "", role = "speaker")
+                        else MicSeat(seatIndex = idx, label = "Mic ${idx + 1}", uid = "", name = "", photo = "", role = "speaker")
                     }
 
                     val canStaffModerate = isUserAdmin || currentUser.isStaffMember() || currentUser.isFounder() || currentUser.isCeo() || isUserHost
@@ -9184,14 +9322,7 @@ fun AudioHangoutRoomDialog(
                             activeEmojiReactions = activeEmojiReactions,
                             onSeatClick = handleSeatClick,
                             onProfileClick = { seat: MicSeat ->
-                                val profile = allProfiles.find { it.uid == seat.uid }
-                                selectedMemberForSheet = RoomMember(
-                                    uid = seat.uid,
-                                    userId = profile?.userId ?: "",
-                                    name = seat.name,
-                                    photoUrl = seat.photo,
-                                    role = seat.role
-                                )
+                                handleSeatClick(seat)
                             }
                         )
                     } else if (isVipRoom) {
@@ -9209,14 +9340,7 @@ fun AudioHangoutRoomDialog(
                             activeIntimacyBonds = activeIntimacyBonds,
                             onSeatClick = handleSeatClick,
                             onProfileClick = { seat: MicSeat ->
-                                val profile = allProfiles.find { it.uid == seat.uid }
-                                selectedMemberForSheet = RoomMember(
-                                    uid = seat.uid,
-                                    userId = profile?.userId ?: "",
-                                    name = seat.name,
-                                    photoUrl = seat.photo,
-                                    role = seat.role
-                                )
+                                handleSeatClick(seat)
                             }
                         )
                     } else {
@@ -9237,14 +9361,7 @@ fun AudioHangoutRoomDialog(
                             onOpenMicLinkSelector = { showMicLinkSelectorDialog = true },
                             onSeatClick = handleSeatClick,
                             onProfileClick = { seat: MicSeat ->
-                                val profile = allProfiles.find { it.uid == seat.uid }
-                                selectedMemberForSheet = RoomMember(
-                                    uid = seat.uid,
-                                    userId = profile?.userId ?: "",
-                                    name = seat.name,
-                                    photoUrl = seat.photo,
-                                    role = seat.role
-                                )
+                                handleSeatClick(seat)
                             },
                             onQuickToggleMute = {
                                 myCurrentMicSeat?.let { seat ->
@@ -13820,6 +13937,7 @@ fun StageFourSeatsRow(
     categorySeatLabel: String,
     activeMicLinkId: String,
     activeSeatedBonds: List<IntimacyBond>,
+    useObsidianSofa: Boolean = false,
     onSeatClick: (MicSeat) -> Unit,
     onProfileClick: ((MicSeat) -> Unit)?
 ) {
@@ -13863,6 +13981,7 @@ fun StageFourSeatsRow(
                     reactionEmoji = activeEmojiReactions[seat.uid],
                     categorySeatEmoji = categorySeatEmoji,
                     categorySeatLabel = categorySeatLabel,
+                    useObsidianSofa = useObsidianSofa,
                     onClick = { onSeatClick(seat) },
                     onProfileClick = onProfileClick?.let { callback -> { callback(seat) } }
                 )
@@ -13978,6 +14097,7 @@ fun TenMicStageSection(
             categorySeatLabel = categorySeatLabel,
             activeMicLinkId = activeMicLinkId,
             activeSeatedBonds = activeSeatedBonds,
+            useObsidianSofa = true,
             onSeatClick = onSeatClick,
             onProfileClick = onProfileClick
         )
@@ -14001,6 +14121,7 @@ fun TenMicStageSection(
             categorySeatLabel = categorySeatLabel,
             activeMicLinkId = activeMicLinkId,
             activeSeatedBonds = activeSeatedBonds,
+            useObsidianSofa = true,
             onSeatClick = onSeatClick,
             onProfileClick = onProfileClick
         )
@@ -14024,6 +14145,7 @@ fun TenMicStageSection(
             categorySeatLabel = categorySeatLabel,
             activeMicLinkId = activeMicLinkId,
             activeSeatedBonds = activeSeatedBonds,
+            useObsidianSofa = true,
             onSeatClick = onSeatClick,
             onProfileClick = onProfileClick
         )
@@ -14374,6 +14496,8 @@ fun MicSeatView(
     reactionEmoji: String? = null,
     categorySeatEmoji: String = "🎙️",
     categorySeatLabel: String = "Mic",
+    useObsidianSofa: Boolean = false,
+    sofaDrawableRes: Int = 0,
     onClick: () -> Unit,
     onProfileClick: (() -> Unit)? = null
 ) {
@@ -14399,14 +14523,25 @@ fun MicSeatView(
     val seatFrameId = if (rawSeatFrame.startsWith("mic_link_") || getAvatarFrameItem(rawSeatFrame) == null) "" else rawSeatFrame
     val shouldShowFrame = seat.uid.isNotEmpty() && seatFrameId.isNotBlank()
 
+    val activeSofaRes = when {
+        sofaDrawableRes != 0 -> sofaDrawableRes
+        useObsidianSofa -> R.drawable.ic_audio_sofa_obsidian_neon
+        else -> 0
+    }
+    val hasSofaBg = activeSofaRes != 0
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(68.dp)
+            .width(if (hasSofaBg) 78.dp else 68.dp)
             .clickable { onClick() }
             .padding(vertical = 1.dp)
     ) {
-        val seatBoxSize = if (shouldShowFrame) 54.dp else 44.dp
+        val seatBoxSize = if (hasSofaBg) {
+            if (shouldShowFrame) 70.dp else 66.dp
+        } else {
+            if (shouldShowFrame) 54.dp else 44.dp
+        }
 
         Box(
             modifier = Modifier
@@ -14414,6 +14549,14 @@ fun MicSeatView(
                 .then(if (seat.uid.isNotEmpty() && onProfileClick != null) Modifier.clickable { onProfileClick() } else Modifier),
             contentAlignment = Alignment.Center
         ) {
+            if (hasSofaBg) {
+                Image(
+                    painter = painterResource(id = activeSofaRes),
+                    contentDescription = "Sofa Seat ${seat.seatIndex + 1}",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+            }
             if (seat.uid.isNotEmpty()) {
                 val frameItem = getAvatarFrameItem(seatFrameId)
                 val seatVipLvl = seatOccupantProfile?.getVipLevel() ?: (frameItem?.vipLevel ?: 0)
@@ -14427,7 +14570,7 @@ fun MicSeatView(
                 FlowingAvatarFrame(
                     photoUrl = seat.photo.ifEmpty { "https://images.unsplash.com/photo-1534528741775-53994a69daeb" },
                     frameId = seatFrameId,
-                    avatarSize = 38.dp,
+                    avatarSize = if (hasSofaBg) 32.dp else 38.dp,
                     isSpeaking = isSpeaking,
                     vipLevel = seatVipLvl,
                     showAnimation = true,
@@ -14516,7 +14659,7 @@ fun MicSeatView(
                 // Locked Seat (Matching red-tinted circle with red lock icon)
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(if (useObsidianSofa) 30.dp else 38.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF450A0A).copy(alpha = 0.85f))
                         .border(1.3.dp, Color(0xFFFF5252), CircleShape),
@@ -14526,14 +14669,14 @@ fun MicSeatView(
                         Icons.Default.Lock,
                         contentDescription = "Locked",
                         tint = Color(0xFFFFD700),
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(if (useObsidianSofa) 14.dp else 17.dp)
                     )
                 }
             } else if (seat.isMuted) {
                 // Muted Empty Seat (Red circle with Red/White Crossed-Out MicOff icon)
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(if (useObsidianSofa) 30.dp else 38.dp)
                         .clip(CircleShape)
                         .background(Color(0xFFB71C1C).copy(alpha = 0.85f))
                         .border(1.3.dp, Color(0xFFFF5252), CircleShape),
@@ -14543,19 +14686,23 @@ fun MicSeatView(
                         Icons.Default.MicOff,
                         contentDescription = "Muted Mic",
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(if (useObsidianSofa) 14.dp else 17.dp)
                     )
                 }
             } else {
                 // Empty & Unlocked Seat: Clean microphone on stand with distinct glow
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(if (useObsidianSofa) 30.dp else 38.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(if (useObsidianSofa) Color.Black.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f))
                         .border(
                             1.dp,
-                            if (seat.seatIndex == 0) BrandGold.copy(alpha = 0.7f) else BrandCoral.copy(alpha = 0.5f),
+                            when {
+                                seat.seatIndex == 0 -> BrandGold.copy(alpha = 0.85f)
+                                useObsidianSofa -> Color(0xFF22D3EE).copy(alpha = 0.70f)
+                                else -> BrandCoral.copy(alpha = 0.5f)
+                            },
                             CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -14563,8 +14710,12 @@ fun MicSeatView(
                     Icon(
                         Icons.Default.Mic,
                         contentDescription = "Take Mic",
-                        tint = if (seat.seatIndex == 0) BrandGold else BrandCoral,
-                        modifier = Modifier.size(18.dp)
+                        tint = when {
+                            seat.seatIndex == 0 -> BrandGold
+                            useObsidianSofa -> Color(0xFF22D3EE)
+                            else -> BrandCoral
+                        },
+                        modifier = Modifier.size(if (useObsidianSofa) 15.dp else 18.dp)
                     )
                 }
             }

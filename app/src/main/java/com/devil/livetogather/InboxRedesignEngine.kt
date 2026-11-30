@@ -1578,12 +1578,15 @@ private fun OfficialAssistantInboxDialog(
                                 // Instant Time-Limited Reward Claim & Equip Action Bar
                                 if (hasRewardItem) {
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    val durationLabel = if (msg.rewardDurationHours >= 72) "${msg.rewardDurationHours / 24} Days Free" else "${msg.rewardDurationHours.coerceAtLeast(24)}h Free"
+                                    val validHours = msg.rewardDurationHours.coerceAtLeast(24)
+                                    val expiresAtMs = if (msg.timestamp > 0L) msg.timestamp + (validHours.toLong() * 3_600_000L) else Long.MAX_VALUE
+                                    val isExpired = !isClaimed && System.currentTimeMillis() > expiresAtMs
+                                    val durationLabel = if (validHours >= 72) "${validHours / 24} Days Free" else "${validHours}h Free"
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFFF6F3FF))
+                                            .background(if (isExpired) Color(0xFFF3F4F6) else Color(0xFFF6F3FF))
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1591,13 +1594,13 @@ private fun OfficialAssistantInboxDialog(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = msg.rewardItemName.ifBlank { msg.rewardItemId },
-                                                color = InboxTextPrimary,
+                                                color = if (isExpired) Color(0xFF6B7280) else InboxTextPrimary,
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "⏱️ $durationLabel • Instant 3D Equip",
-                                                color = InboxAccentIndigo,
+                                                text = if (isExpired) "⌛ Expired (${validHours}h window missed)" else "⏱️ $durationLabel • Instant 3D Equip",
+                                                color = if (isExpired) Color(0xFFEF4444) else InboxAccentIndigo,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             )
@@ -1605,7 +1608,7 @@ private fun OfficialAssistantInboxDialog(
 
                                         Button(
                                             onClick = {
-                                                if (equippingNotifId != null) return@Button
+                                                if (equippingNotifId != null || isExpired) return@Button
                                                 equippingNotifId = msg.id
                                                 ProgressionAutomationService.equipInboxReward(
                                                     context = context,
@@ -1618,9 +1621,14 @@ private fun OfficialAssistantInboxDialog(
                                                     if (ok) locallyClaimedIds.add(msg.id)
                                                 }
                                             },
-                                            enabled = equippingNotifId != msg.id,
+                                            enabled = equippingNotifId != msg.id && !isExpired,
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (isClaimed) Color(0xFF10B981) else InboxAccentIndigo
+                                                containerColor = when {
+                                                    isExpired -> Color(0xFF9CA3AF)
+                                                    isClaimed -> Color(0xFF10B981)
+                                                    else -> InboxAccentIndigo
+                                                },
+                                                disabledContainerColor = Color(0xFF9CA3AF)
                                             ),
                                             shape = RoundedCornerShape(50),
                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
@@ -1630,7 +1638,11 @@ private fun OfficialAssistantInboxDialog(
                                                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
                                             } else {
                                                 Text(
-                                                    text = if (isClaimed) "Equipped ✅" else "Equip Now ✨",
+                                                    text = when {
+                                                        isExpired -> "Expired"
+                                                        isClaimed -> "Equipped ✅"
+                                                        else -> "Equip Now ✨"
+                                                    },
                                                     color = Color.White,
                                                     fontSize = 11.5.sp,
                                                     fontWeight = FontWeight.Bold

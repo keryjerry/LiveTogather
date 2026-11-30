@@ -321,7 +321,14 @@ object ProgressionAutomationService {
         }
 
         val hours = notification.rewardDurationHours.coerceAtLeast(24)
-        val expiryMillis = System.currentTimeMillis() + (hours.toLong() * 60L * 60L * 1000L)
+        val durationMs = hours.toLong() * 60L * 60L * 1000L
+        val issuedAt = if (notification.timestamp > 0L) notification.timestamp else System.currentTimeMillis()
+        val expiryMillis = issuedAt + durationMs
+        if (System.currentTimeMillis() > expiryMillis) {
+            Toast.makeText(context, "⌛ This reward has expired.", Toast.LENGTH_SHORT).show()
+            onCompleted(false)
+            return
+        }
         val durationLabel = if (hours >= 72) "${hours / 24} Days" else "${hours} Hours"
         val userRef = db.collection("users").document(uid)
         val prefs = context.getSharedPreferences("livetogather_user_prefs", Context.MODE_PRIVATE)

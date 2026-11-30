@@ -519,7 +519,10 @@ fun VideoHangoutRoomDialog(
                     if (latest != null) {
                         val now = System.currentTimeMillis()
                         if (now - latest.timestamp < 15000L && latest.id != activeGiftEvent?.id) {
-                            activeGiftEvent = latest
+                            val isPlayingVideoGift = activeGiftEvent?.animationType.equals("video_mp4", ignoreCase = true)
+                            if (!isPlayingVideoGift || latest.senderId == currentUser.uid) {
+                                activeGiftEvent = latest
+                            }
                         }
                     }
                 }
@@ -879,6 +882,22 @@ fun VideoHangoutRoomDialog(
                 hostFollowerCount += 1
                 showFollowCelebrationDialog = true
                 db.collection("rooms").document(room.id).update("roomFollowerCount", FieldValue.increment(1))
+                val followCommentId = UUID.randomUUID().toString()
+                val followerDisplayName = currentUser.name.ifBlank { "Member" }
+                val followComment = LiveRoomComment(
+                    id = followCommentId,
+                    roomId = room.id,
+                    userId = currentUserId,
+                    userName = followerDisplayName,
+                    userPhoto = currentUser.photo,
+                    tier = "Follow",
+                    message = "⭐ $followerDisplayName followed the room!",
+                    timestamp = System.currentTimeMillis(),
+                    vipLevel = currentUser.getVipLevel()
+                )
+                db.collection("rooms").document(room.id)
+                    .collection("live_comments").document(followCommentId)
+                    .set(followComment)
                 Toast.makeText(context, "⭐ Followed Room!", Toast.LENGTH_SHORT).show()
             }.addOnFailureListener { err ->
                 Toast.makeText(context, "Follow failed: ${err.localizedMessage ?: "Permission error"}", Toast.LENGTH_SHORT).show()
