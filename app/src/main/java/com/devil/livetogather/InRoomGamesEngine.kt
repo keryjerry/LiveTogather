@@ -193,51 +193,60 @@ fun InRoomGameArenaOverlay(
         val currentShooterName = currentShooterProfile?.name?.takeIf { it.isNotBlank() }
             ?: if (isMyTurn) "You" else "..."
 
-        var turnSecondsLeft by remember(gameState.currentTurnUserId, gameState.currentTurnIndex, gameState.lastShotTimestamp, isGameWaiting) {
+        val liveOverlayGameState by rememberUpdatedState(gameState)
+        var turnSecondsLeft by remember(gameState.currentTurnUserId, gameState.currentTurnIndex, isGameWaiting) {
             mutableIntStateOf(30)
         }
-        LaunchedEffect(gameState.currentTurnUserId, gameState.currentTurnIndex, gameState.lastShotTimestamp, isGameWaiting, participants.size) {
+        LaunchedEffect(gameState.currentTurnUserId, gameState.currentTurnIndex, isGameWaiting, participants.size) {
             if (!isGameWaiting && participants.size >= 2) {
                 turnSecondsLeft = 30
                 while (turnSecondsLeft > 0) {
-                    kotlinx.coroutines.delay(1000L)
-                    // Hold timer while shot physics are actively in flight
-                    if (gameState.lastShotJson.isBlank()) {
-                        turnSecondsLeft -= 1
+                    if (liveOverlayGameState.lastShotJson.isNotBlank()) {
+                        // Shot fired before timer ran out -> stop countdown immediately and wait for turn handoff!
+                        turnSecondsLeft = 0
+                        break
                     }
+                    kotlinx.coroutines.delay(1000L)
+                    if (liveOverlayGameState.lastShotJson.isNotBlank()) {
+                        turnSecondsLeft = 0
+                        break
+                    }
+                    turnSecondsLeft -= 1
                 }
-                // 30-second turn expired -> Auto-switch turn in Firestore to next player (active player first; host fallback after 1.5s)
-                if (isMyTurn) {
-                    val nextIdx = (gameState.currentTurnIndex + 1) % participants.size
-                    val nextUid = participants.getOrNull(nextIdx) ?: participants.first()
-                    db.collection("rooms").document(roomId)
-                        .collection("games").document("active")
-                        .update(
-                            mapOf(
-                                "currentTurnIndex" to nextIdx,
-                                "currentTurnUserId" to nextUid,
-                                "timerRemaining" to 30,
-                                "lastShotJson" to "",
-                                "lastShotTimestamp" to System.currentTimeMillis()
+                if (liveOverlayGameState.lastShotJson.isBlank()) {
+                    // 30-second turn expired -> Auto-switch turn in Firestore to next player
+                    if (isMyTurn) {
+                        val nextIdx = (gameState.currentTurnIndex + 1) % participants.size
+                        val nextUid = participants.getOrNull(nextIdx) ?: participants.first()
+                        db.collection("rooms").document(roomId)
+                            .collection("games").document("active")
+                            .update(
+                                mapOf(
+                                    "currentTurnIndex" to nextIdx,
+                                    "currentTurnUserId" to nextUid,
+                                    "timerRemaining" to 30,
+                                    "lastShotJson" to "",
+                                    "lastShotTimestamp" to System.currentTimeMillis()
+                                )
                             )
-                        )
-                    carromWebView?.evaluateJavascript("if (window.forceSwitchTurn) window.forceSwitchTurn();", null)
-                } else if (isHostOrStarter) {
-                    kotlinx.coroutines.delay(1500L)
-                    val nextIdx = (gameState.currentTurnIndex + 1) % participants.size
-                    val nextUid = participants.getOrNull(nextIdx) ?: participants.first()
-                    db.collection("rooms").document(roomId)
-                        .collection("games").document("active")
-                        .update(
-                            mapOf(
-                                "currentTurnIndex" to nextIdx,
-                                "currentTurnUserId" to nextUid,
-                                "timerRemaining" to 30,
-                                "lastShotJson" to "",
-                                "lastShotTimestamp" to System.currentTimeMillis()
+                        carromWebView?.evaluateJavascript("if (window.forceSwitchTurn) window.forceSwitchTurn();", null)
+                    } else if (isHostOrStarter) {
+                        kotlinx.coroutines.delay(1500L)
+                        val nextIdx = (gameState.currentTurnIndex + 1) % participants.size
+                        val nextUid = participants.getOrNull(nextIdx) ?: participants.first()
+                        db.collection("rooms").document(roomId)
+                            .collection("games").document("active")
+                            .update(
+                                mapOf(
+                                    "currentTurnIndex" to nextIdx,
+                                    "currentTurnUserId" to nextUid,
+                                    "timerRemaining" to 30,
+                                    "lastShotJson" to "",
+                                    "lastShotTimestamp" to System.currentTimeMillis()
+                                )
                             )
-                        )
-                    carromWebView?.evaluateJavascript("if (window.forceSwitchTurn) window.forceSwitchTurn();", null)
+                        carromWebView?.evaluateJavascript("if (window.forceSwitchTurn) window.forceSwitchTurn();", null)
+                    }
                 }
             } else {
                 turnSecondsLeft = 30
@@ -1032,7 +1041,13 @@ fun LudoGameArena(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("🎲 HD 3D Ludo Club Lobby", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            Text("🎲 HD 3D Ludo Club Lobby (Open & Syncing)", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Black)
+            Text(
+                text = "Started by ${gameState.startedByName.ifBlank { "Host" }} • Tap Join below to enter!",
+                color = Color(0xFF93C5FD),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "Players: ${participants.size} / 4 • ${if (betDiamonds > 0L) "💎 Bet: $betDiamonds" else "🆓 Free Play"}",
@@ -1198,9 +1213,10 @@ fun LudoGameArena(
                 }
             } else {
                 Text(
-                    text = if (isUserInGame) "You joined! Waiting for Host to start..." else "Tap Join to enter your color corner!",
-                    color = Color.LightGray,
+                    text = if (isUserInGame) "You joined! Waiting for Host/Admin to start Ludo..." else "🎲 Ludo is open! Tap Join above to participate!",
+                    color = Color(0xFFE2E8F0),
                     fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1398,9 +1414,10 @@ fun CarromGameArena(
     val mySeatIdx = gameState.participants.indexOf(currentUser.uid)
     val activeSeatIdx = if (gameState.participants.isNotEmpty()) (gameState.currentTurnIndex % gameState.participants.size) else 0
 
-    // Listen for remote shots from other players!
+    // Listen for remote shots from other players (wait until activeWebView is ready so no shot is dropped!)
     var lastHandledShotTime by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(gameState.lastShotTimestamp, gameState.lastShotJson) {
+    LaunchedEffect(gameState.lastShotTimestamp, gameState.lastShotJson, activeWebView) {
+        val wv = activeWebView ?: return@LaunchedEffect
         if (gameState.lastShotTimestamp > lastHandledShotTime && gameState.lastShotJson.isNotBlank()) {
             lastHandledShotTime = gameState.lastShotTimestamp
             try {
@@ -1412,8 +1429,8 @@ fun CarromGameArena(
                     val vx = json.optDouble("vx")
                     val vy = json.optDouble("vy")
                     val turn = json.optString("turn")
-                    activeWebView?.evaluateJavascript(
-                        "window.applyRemoteShot($startX, $startY, $vx, $vy, '$turn');",
+                    wv.evaluateJavascript(
+                        "if (window.applyRemoteShot) window.applyRemoteShot($startX, $startY, $vx, $vy, '$turn');",
                         null
                     )
                 }

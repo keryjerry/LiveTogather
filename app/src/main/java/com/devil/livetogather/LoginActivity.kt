@@ -206,11 +206,20 @@ class LoginActivity : ComponentActivity() {
         setLoading(true)
 
         if (isSignUpMode) {
-            // Create New Account
+            // Create New Account -> always go to Profile Setup (with mandatory Voice Verification)
             auth.createUserWithEmailAndPassword(email, password)
                 .addOnSuccessListener {
-                    Toast.makeText(this, "Account created successfully! 🎉", Toast.LENGTH_SHORT).show()
-                    checkExistingProfileAndProceed()
+                    val user = auth.currentUser
+                    val prefs = getSharedPreferences("livetogather_user_prefs", Context.MODE_PRIVATE)
+                    if (user != null) {
+                        prefs.edit()
+                            .putString("user_uid", user.uid)
+                            .putString("profile_email", email)
+                            .remove("profile_name")
+                            .apply()
+                    }
+                    Toast.makeText(this, "Account created! Please complete your profile & voice verification.", Toast.LENGTH_SHORT).show()
+                    proceedToProfileSetup()
                 }
                 .addOnFailureListener { e ->
                     setLoading(false)
@@ -495,6 +504,11 @@ class LoginActivity : ComponentActivity() {
         deviceId: String,
         prefs: SharedPreferences
     ) {
+        // Never restore another email's profile onto a newly signed-up email account
+        if (email.isNotBlank() || isSignUpMode) {
+            proceedToProfileSetup()
+            return
+        }
         if (deviceId.isNotBlank()) {
             db.collection("users").whereEqualTo("deviceId", deviceId).limit(5).get(Source.SERVER)
                 .addOnSuccessListener { devDocs ->

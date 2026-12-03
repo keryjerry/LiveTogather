@@ -1333,81 +1333,16 @@ fun AnimatedExpandableNeonCapsule(
         label = "capsuleWidth"
     )
 
-    // EXACT ROTATING NEON CONIC SWEEP BORDER (3.5s linear infinite, from home_screen_mockup.html)
-    val infiniteTransition = rememberInfiniteTransition(label = "capsuleNeonLoop")
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spinAngle"
-    )
-
-    // RHYTHMIC BLINKING NEON LIGHT (Exact Light ON / OFF strobe: "लाइट ऑन-ऑफ जिस तरह से होता है")
-    val blinkLight by infiniteTransition.animateFloat(
-        initialValue = 0.12f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 800
-                0.12f at 0
-                1.0f at 200
-                1.0f at 450
-                0.15f at 580
-                0.12f at 800
-            },
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "blinkNeonLight"
-    )
-
+    // Clean round translucent dark-maroon capsule (no blinking animation or neon border)
     Box(
         modifier = modifier
             .navigationBarsPadding()
             .padding(bottom = 10.dp)
             .width(animatedWidth)
             .height(52.dp)
-            .shadow(
-                elevation = (4 + 14 * blinkLight).dp,
-                shape = RoundedCornerShape(26.dp),
-                spotColor = Color(0xFFFF007F).copy(alpha = blinkLight),
-                ambientColor = Color(0xFF00E5FF).copy(alpha = blinkLight)
-            )
             .clip(RoundedCornerShape(26.dp))
+            .background(Color(0xFF5C0B24).copy(alpha = 0.88f))
             .clickable(onClick = onToggleExpand)
-            .drawBehind {
-                // Continuous Conic Gradient Spin (neon-border-spinner) with rhythmic ON/OFF blink
-                rotate(spinAngle) {
-                    drawCircle(
-                        brush = Brush.sweepGradient(
-                            listOf(
-                                Color(0xFFFF007F).copy(alpha = blinkLight),
-                                Color(0xFF00E5FF).copy(alpha = blinkLight),
-                                Color(0xFFA855F7).copy(alpha = blinkLight),
-                                Color(0xFFFFD700).copy(alpha = blinkLight),
-                                Color(0xFFFF007F).copy(alpha = blinkLight)
-                            )
-                        ),
-                        radius = size.maxDimension
-                    )
-                }
-            }
-            .padding(2.dp) // Distinct 2px neon border thickness
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xFF0D061C))
-            .border(
-                1.2.dp,
-                Brush.horizontalGradient(
-                    listOf(
-                        Color(0xFFFF007F).copy(alpha = blinkLight),
-                        Color(0xFF00E5FF).copy(alpha = blinkLight),
-                        Color(0xFFFFD700).copy(alpha = blinkLight)
-                    )
-                ),
-                RoundedCornerShape(24.dp)
-            )
     ) {
         // Inner capsule dock body
         Box(
@@ -1621,7 +1556,7 @@ fun CapsuleTabItem(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (isSelected) activeColor else Color(0xFF94A3B8),
+                    tint = if (isSelected) activeColor else Color(0xFFCBD5E1),
                     modifier = Modifier.size(15.dp)
                 )
                 if (hasBadge) {
@@ -1637,7 +1572,7 @@ fun CapsuleTabItem(
             if (isExpanded) {
                 Text(
                     text = label,
-                    color = if (isSelected) activeColor else Color(0xFF94A3B8),
+                    color = if (isSelected) activeColor else Color(0xFFCBD5E1),
                     fontSize = 7.5.sp,
                     fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
                     maxLines = 1

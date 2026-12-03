@@ -195,12 +195,15 @@
       shotFired = false;
       wasMoving = true;
       if (turn) currentTurn = turn;
+      striker.isPocketed = false;
+      striker.radius = 16;
       striker.x = Number(startX) || CENTER;
       striker.y = Number(startY) || getActiveBaselinePos(0.5).y;
       striker.vx = Number(vx) || 0;
       striker.vy = Number(vy) || 0;
       shotFired = true;
       pocketedInCurrentShot = [];
+      updateUI();
       const p = Math.hypot(striker.vx, striker.vy);
       AudioEngine.play('wood_hit', Math.min(p / 14, 1.0));
     };

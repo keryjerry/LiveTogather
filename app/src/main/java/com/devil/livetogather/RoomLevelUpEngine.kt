@@ -258,8 +258,10 @@ object RoomLevelUpEngine {
 
     fun isLevelUpSystemComment(comment: LiveRoomComment): Boolean {
         return comment.systemCommentType == "room_level_up" ||
+            comment.systemCommentType == "fan_level_up" ||
             comment.systemCommentType == "wealth_level_up" ||
-            comment.message.contains("has been leveled up", ignoreCase = true)
+            comment.message.contains("has been leveled up", ignoreCase = true) ||
+            comment.message.contains("Fan Level", ignoreCase = true)
     }
 
     fun toEvent(comment: LiveRoomComment): RoomLevelUpEvent {
@@ -318,6 +320,40 @@ object RoomLevelUpEngine {
             .set(comment)
             .addOnFailureListener { e ->
                 Log.w("RoomLevelUpEngine", "Failed to dispatch room level-up comment: ${e.message}")
+            }
+    }
+
+    fun dispatchFanLevelUpComment(
+        db: FirebaseFirestore,
+        roomId: String,
+        currentUser: UserProfile,
+        newFanLevel: Int,
+        xpBonus: Long = ROOM_STAY_XP_PER_5_MIN
+    ) {
+        if (roomId.isBlank() || currentUser.uid.isBlank() || newFanLevel < 2) return
+        val commentId = "fanlvl_${currentUser.uid}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val safeName = currentUser.name.ifBlank { "Member" }
+        val comment = LiveRoomComment(
+            id = commentId,
+            roomId = roomId,
+            userId = currentUser.uid,
+            userName = safeName,
+            userPhoto = currentUser.photo,
+            tier = "Fan Lv.$newFanLevel",
+            message = "🌟 $safeName's Room Fan Level leveled up to Fan Lv.$newFanLevel!",
+            timestamp = System.currentTimeMillis(),
+            vipLevel = currentUser.getVipLevel(),
+            isFounder = currentUser.isFounder(),
+            level = newFanLevel,
+            systemCommentType = "fan_level_up",
+            roomLevelValue = newFanLevel,
+            roomXpBonus = xpBonus
+        )
+        db.collection("rooms").document(roomId)
+            .collection("live_comments").document(commentId)
+            .set(comment)
+            .addOnFailureListener { e ->
+                Log.w("RoomLevelUpEngine", "Failed to dispatch fan level-up comment: ${e.message}")
             }
     }
 
@@ -407,6 +443,21 @@ object RoomLevelUpEngine {
                 userRef.update(updates).addOnSuccessListener {
                     onWealthStatsUpdated(updatedWealthXp, updatedWealthLvl, updatedRoomLevel)
 
+                    // Sync per-room Fan Level to rooms/{roomId}/fans/{uid} in real-time Firestore
+                    db.collection("rooms").document(roomId)
+                        .collection("fans").document(currentUser.uid)
+                        .set(
+                            mapOf(
+                                "uid" to currentUser.uid,
+                                "name" to currentUser.name,
+                                "photoUrl" to currentUser.photo,
+                                "fanXp" to updatedRoomXp,
+                                "fanLevel" to updatedRoomLevel,
+                                "updatedAt" to System.currentTimeMillis()
+                            ),
+                            com.google.firebase.firestore.SetOptions.merge()
+                        )
+
                     // Every 9-minute room/mic presence milestone contributes +40 Exp (-10% faster system) to the Room's Personal Level
                     addRoomActivityXp(
                         db = db,
@@ -414,6 +465,16 @@ object RoomLevelUpEngine {
                         xpDelta = MIC_9_MIN_EXP_REWARD,
                         sourceType = if (updatedWealthLvl <= 2) "new_user_mic" else "mic"
                     )
+
+                    if (isRoomLevelUp) {
+                        dispatchFanLevelUpComment(
+                            db = db,
+                            roomId = roomId,
+                            currentUser = currentUser,
+                            newFanLevel = updatedRoomLevel,
+                            xpBonus = ROOM_STAY_XP_PER_5_MIN
+                        )
+                    }
 
                     if (isGlobalLevelUp) {
                         dispatchRoomLevelUpComment(

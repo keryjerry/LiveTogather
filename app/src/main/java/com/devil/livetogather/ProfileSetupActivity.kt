@@ -75,7 +75,7 @@ class ProfileSetupActivity : ComponentActivity() {
                 .addOnSuccessListener { doc ->
                     if (doc != null && doc.exists()) {
                         val profile = parseUserProfileFromDoc(doc)
-                        if (profile.name.isNotBlank()) {
+                        if (profile.name.isNotBlank() && profile.voiceVerificationStatus == "verified") {
                             saveProfileToPrefs(prefs, profile)
                             val intent = Intent(this@ProfileSetupActivity, MainActivity::class.java)
                             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -142,6 +142,11 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
     var isUploadingPhoto by remember { mutableStateOf(false) }
     var isDetectingGps by remember { mutableStateOf(false) }
     var showAvatarPickerDialog by remember { mutableStateOf(false) }
+    var voiceVerified by remember { mutableStateOf(false) }
+    var voiceIntroUrl by remember { mutableStateOf("") }
+    var voiceIntroDuration by remember { mutableIntStateOf(20) }
+    var voicePrivacy by remember { mutableStateOf("everyone") }
+    var showMandatoryVoiceModal by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -594,6 +599,73 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                 }
             }
 
+            // Mandatory Voice Verification Step
+            Surface(
+                color = if (voiceVerified) Color(0xFF0F291E) else Color(0xFF1F1426),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.2.dp, if (voiceVerified) Color(0xFF10B981) else GoldAccent.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showMandatoryVoiceModal = true }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (voiceVerified) "🎙️ Voice Verified & Saved ✓" else "🎙️ Voice Verification (Mandatory)",
+                            color = if (voiceVerified) Color(0xFF34D399) else GoldAccent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (voiceVerified) "Tap to listen or change privacy ($voicePrivacy)" else "Record & save your voice before entering LiveTogether",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    Surface(
+                        color = if (voiceVerified) Color(0xFF10B981) else CoralAccent,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (voiceVerified) "Saved" else "Record",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            if (showMandatoryVoiceModal) {
+                VoiceVerificationDialog(
+                    currentUser = UserProfile(
+                        uid = currentUid,
+                        name = name.ifBlank { "Member" },
+                        voiceVerificationStatus = if (voiceVerified) "verified" else "unverified",
+                        voiceIntroUrl = voiceIntroUrl,
+                        voiceIntroDuration = voiceIntroDuration,
+                        voicePrivacy = voicePrivacy,
+                        isVoicePrivate = voicePrivacy == "only_me"
+                    ),
+                    db = db,
+                    isMandatory = !voiceVerified,
+                    onDismiss = { showMandatoryVoiceModal = false },
+                    onVerified = { updated ->
+                        voiceVerified = true
+                        voiceIntroUrl = updated.voiceIntroUrl
+                        voiceIntroDuration = updated.voiceIntroDuration
+                        voicePrivacy = updated.voicePrivacy
+                        showMandatoryVoiceModal = false
+                    }
+                )
+            }
+
             // Complete Setup Button
             Button(
                 onClick = {
@@ -612,6 +684,11 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                     }
                     if (isUploadingPhoto) {
                         Toast.makeText(context, "Optimizing photo, please wait a moment...", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (!voiceVerified) {
+                        Toast.makeText(context, "🎙️ Mandatory: Please record & save your Voice Verification first!", Toast.LENGTH_LONG).show()
+                        showMandatoryVoiceModal = true
                         return@Button
                     }
 
@@ -675,7 +752,12 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                             lastSwipeDate = "",
                             hostTrialStartDate = System.currentTimeMillis(),
                             hasPasswordSet = true,
-                            emailPrivacy = "only_me"
+                            emailPrivacy = "only_me",
+                            voiceVerificationStatus = "verified",
+                            voiceIntroUrl = voiceIntroUrl,
+                            voiceIntroDuration = voiceIntroDuration,
+                            voicePrivacy = voicePrivacy,
+                            isVoicePrivate = (voicePrivacy == "only_me")
                         )
 
                         // Single Device & IP Verification for First-Time Welcome Bonus

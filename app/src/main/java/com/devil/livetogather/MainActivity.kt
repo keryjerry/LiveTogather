@@ -1009,7 +1009,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             if (snapshot != null) {
                 val fetchedRooms = snapshot.documents.mapNotNull { doc ->
                     val r = parseRoomFromDoc(doc) ?: return@mapNotNull null
-                    val isDummy = r.hostUid.startsWith("dummy") || r.hostUid.isBlank() || doc.id.startsWith("dummy") || r.title.contains("dummy", ignoreCase = true)
+                    val isDummy = r.hostUid.startsWith("dummy") || (r.hostUid.isBlank() && r.hostId.isBlank()) || doc.id.startsWith("dummy") || r.title.contains("dummy", ignoreCase = true)
                     if (isDummy) {
                         doc.reference.delete()
                         return@mapNotNull null
@@ -1023,6 +1023,25 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                 roomsList.clear()
                 roomsList.addAll(fetchedRooms)
                 Log.d("Firestore", "Loaded ${fetchedRooms.size} real-time rooms from Firestore")
+            }
+        }
+        // Ensure current user's own previously created rooms are ALWAYS present even when total rooms > 50
+        if (currentUserId.isNotBlank()) {
+            db.collection("rooms").whereEqualTo("hostUid", currentUserId).addSnapshotListener { mySnap, _ ->
+                if (mySnap != null) {
+                    mySnap.documents.mapNotNull { parseRoomFromDoc(it) }.forEach { ownRoom ->
+                        val idx = roomsList.indexOfFirst { it.id == ownRoom.id }
+                        if (idx >= 0) roomsList[idx] = ownRoom else roomsList.add(0, ownRoom)
+                    }
+                }
+            }
+            db.collection("rooms").whereEqualTo("hostId", currentUserId).addSnapshotListener { mySnap, _ ->
+                if (mySnap != null) {
+                    mySnap.documents.mapNotNull { parseRoomFromDoc(it) }.forEach { ownRoom ->
+                        val idx = roomsList.indexOfFirst { it.id == ownRoom.id }
+                        if (idx >= 0) roomsList[idx] = ownRoom else roomsList.add(0, ownRoom)
+                    }
+                }
             }
         }
     }
@@ -2482,14 +2501,19 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                 onDismiss = { activeCategoryHub = null },
                 onCreateRoom = {
                     val isVideoCat = cat.id == "video_stream"
-                    val existingRoom = roomsList.firstOrNull {
-                        ((it.hostUid.isNotBlank() && it.hostUid == currentUserId) || (it.hostId.isNotBlank() && it.hostId == currentUserId)) &&
-                        !it.statusMessage.equals("DELETED", ignoreCase = true)
+                    val existingRoom = roomsList.firstOrNull { r ->
+                        val isHost = (r.hostUid.isNotBlank() && r.hostUid == currentUserId) || (r.hostId.isNotBlank() && r.hostId == currentUserId)
+                        val isVideoR = r.category == "video_stream" || r.roomType == "video" || r.roomType == "video_pk" || r.isVideoRoom
+                        isHost && !r.statusMessage.equals("DELETED", ignoreCase = true) && (isVideoR == isVideoCat)
                     }
                     if (existingRoom != null) {
                         activeCategoryHub = null
                         Toast.makeText(context, "You already have a room! Opening your room...", Toast.LENGTH_SHORT).show()
-                        activeAudioRoom = if (isVideoCat || existingRoom.isVideoRoom) existingRoom.copy(roomType = "video") else existingRoom.copy(roomType = "audio")
+                        activeAudioRoom = if (isVideoCat) {
+                            existingRoom.copy(roomType = "video", isWatchPartyActive = false)
+                        } else {
+                            existingRoom.copy(roomType = "audio")
+                        }
                     } else {
                         val isVipCat = cat.id == "vip_room"
                         val isUserVip = currentUser.isVipOrPlatinum() || currentUser.getVipLevel() >= 1
@@ -2593,7 +2617,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
 
                     activeCategoryHub = null
                     val isVideo = cat.id == "video_stream" || room.category == "video_stream" || room.roomType == "video" || room.roomType == "video_pk" || room.isVideoRoom
-                    val targetRoom = if (isVideo) room.copy(roomType = "video") else room.copy(roomType = "audio")
+                    val targetRoom = if (isVideo) room.copy(roomType = "video", isWatchPartyActive = false) else room.copy(roomType = "audio")
                     activeAudioRoom = targetRoom
                 }
             )
@@ -2856,22 +2880,28 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                         Toast.makeText(context, "This name is already in use, try different.", Toast.LENGTH_LONG).show()
                         return@CreateRoomDialog
                     }
+                    val isVideoRoomCreation = categoryId == "video_stream"
                     val existingHostRoom = roomsList.firstOrNull { r ->
                         val rHost = r.hostUid.ifBlank { r.hostId }
-                        rHost == currentUserId && !r.statusMessage.equals("DELETED", ignoreCase = true)
+                        val isVideoR = r.category == "video_stream" || r.roomType == "video" || r.roomType == "video_pk" || r.isVideoRoom
+                        rHost == currentUserId && !r.statusMessage.equals("DELETED", ignoreCase = true) && (isVideoR == isVideoRoomCreation)
                     }
                     if (existingHostRoom != null) {
                         Toast.makeText(context, "You can only create 1 room per account! Opening your existing room.", Toast.LENGTH_LONG).show()
                         showCreateRoomDialog = false
-                        activeAudioRoom = existingHostRoom
+                        activeAudioRoom = if (isVideoRoomCreation) {
+                            existingHostRoom.copy(roomType = "video", isWatchPartyActive = false)
+                        } else {
+                            existingHostRoom
+                        }
                         return@CreateRoomDialog
                     }
                     val generatedRoomCode = (10000000..99999999).random().toString()
                     val roomId = generatedRoomCode
-                    val safeCategoryId = if (categoryId == "video_stream") "free_tonight" else categoryId
-                    val actualRoomType = "audio"
-                    val catEmoji = CATEGORY_LIST.find { it.id == safeCategoryId }?.label?.take(2)?.trim() ?: "🎙️"
-                    val finalBanner = if (themeUrl.isNotBlank() && themeUrl != "vip_royal_stage" && themeUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID) themeUrl else getCategoryBanner(safeCategoryId)
+                    val safeCategoryId = categoryId
+                    val actualRoomType = if (isVideoRoomCreation) "video" else "audio"
+                    val catEmoji = CATEGORY_LIST.find { it.id == safeCategoryId }?.label?.take(2)?.trim() ?: if (isVideoRoomCreation) "📹" else "🎙️"
+                    val finalBanner = if (themeUrl.isNotBlank() && themeUrl != "vip_royal_stage" && themeUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID) themeUrl else getCategoryBanner(if (isVideoRoomCreation) "free_tonight" else safeCategoryId)
                     val newRoom = RoomItem(
                         id = roomId,
                         roomId = roomId,
@@ -3249,7 +3279,17 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     db.collection("users").document(currentUserId).update("blockedUserIds", blocked)
                 },
                 onTagMember = {},
-                showRoomActions = false
+                showRoomActions = false,
+                onJoinRoom = { targetRoom ->
+                    selectedUserProfile = null
+                    if (!targetRoom.canEnterFamilyRoom(currentUserId, currentUser.hasRoomModerationAuthority() || WatchPartyCinemaEngine.isUnrestrictedFounderOrCeo(currentUser))) {
+                        Toast.makeText(context, "🛡️ Family Room: Only invited Family Members can enter this room!", Toast.LENGTH_LONG).show()
+                    } else {
+                        val isVideo = targetRoom.category == "video_stream" || targetRoom.roomType == "video" || targetRoom.roomType == "video_pk" || targetRoom.isVideoRoom
+                        db.collection("users").document(currentUserId).update("current_room", targetRoom.id)
+                        activeAudioRoom = if (isVideo) targetRoom.copy(roomType = "video") else targetRoom.copy(roomType = "audio")
+                    }
+                }
             )
         }
 
@@ -5687,6 +5727,19 @@ fun ProfileScreenContent(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                var isPlayingTopVoice by remember { mutableStateOf(false) }
+                                var topVoicePlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+                                DisposableEffect(Unit) {
+                                    onDispose {
+                                        try { topVoicePlayer?.release() } catch (_: Exception) {}
+                                        topVoicePlayer = null
+                                    }
+                                }
+                                val voicePrivBadge = when (currentUser.voicePrivacy) {
+                                    "only_me" -> "🔒"
+                                    "friends" -> "👥"
+                                    else -> "🌐"
+                                }
                                 Surface(
                                     color = if (isVoiceVerified) Color(0xFF1E1033).copy(alpha = 0.9f) else Color(0xFF2A0D10).copy(alpha = 0.9f),
                                     shape = RoundedCornerShape(14.dp),
@@ -5699,16 +5752,42 @@ fun ProfileScreenContent(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(18.dp)
+                                                .size(20.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isVoiceVerified) Color(0xFF7E22CE) else Color(0xFFEF4444)),
+                                                .background(if (isVoiceVerified) Color(0xFF7E22CE) else Color(0xFFEF4444))
+                                                .clickable {
+                                                    if (!isVoiceVerified || !currentUser.voiceIntroUrl.startsWith("http", true)) {
+                                                        showVoiceVerificationModal = true
+                                                    } else if (isPlayingTopVoice) {
+                                                        try { topVoicePlayer?.stop(); topVoicePlayer?.release() } catch (_: Exception) {}
+                                                        topVoicePlayer = null
+                                                        isPlayingTopVoice = false
+                                                    } else {
+                                                        try {
+                                                            topVoicePlayer?.release()
+                                                            topVoicePlayer = android.media.MediaPlayer().apply {
+                                                                setDataSource(currentUser.voiceIntroUrl)
+                                                                setOnPreparedListener { it.start(); isPlayingTopVoice = true }
+                                                                setOnCompletionListener { isPlayingTopVoice = false; try { release() } catch (_: Exception) {}; topVoicePlayer = null }
+                                                                setOnErrorListener { _, _, _ -> isPlayingTopVoice = false; true }
+                                                                prepareAsync()
+                                                            }
+                                                        } catch (_: Exception) {
+                                                            isPlayingTopVoice = false
+                                                        }
+                                                    }
+                                                },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(if (isVoiceVerified) "▶" else "🎙️", fontSize = 9.sp, color = Color.White)
+                                            Text(
+                                                if (isPlayingTopVoice) "⏹" else if (isVoiceVerified) "▶" else "🎙️",
+                                                fontSize = 9.sp,
+                                                color = Color.White
+                                            )
                                         }
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = if (isVoiceVerified) "Verified Voice (20s)" else "Voice Verification",
+                                            text = if (isVoiceVerified) "Verified Voice $voicePrivBadge" else "Voice Verification",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = if (isVoiceVerified) Color(0xFFE9D5FF) else Color(0xFFFCA5A5)
@@ -8602,26 +8681,54 @@ fun ProfileScreenContent(
                                         }
                                     }
 
-                                    val updated = currentUser.copy(
-                                        uid = currentUserId,
-                                        name = targetName,
-                                        nameLower = targetNameLower,
-                                        age = parsedAge,
-                                        city = city.trim().ifEmpty { currentUser.city },
-                                        profession = profession.trim(),
-                                        education = education.trim(),
-                                        hobbies = hobbies.trim(),
-                                        bio = bio.trim(),
-                                        photo = safePhoto,
-                                        gender = gender,
-                                        interestedIn = interestedIn
+                                    val targetCity = city.trim().ifEmpty { currentUser.city }
+                                    val targetProfession = profession.trim()
+                                    val targetEducation = education.trim()
+                                    val targetHobbies = hobbies.trim()
+                                    val targetBio = bio.trim()
+                                    val profileUpdates = mapOf<String, Any>(
+                                        "name" to targetName,
+                                        "nameLower" to targetNameLower,
+                                        "age" to parsedAge,
+                                        "city" to targetCity,
+                                        "profession" to targetProfession,
+                                        "education" to targetEducation,
+                                        "hobbies" to targetHobbies,
+                                        "bio" to targetBio,
+                                        "photo" to safePhoto,
+                                        "gender" to gender,
+                                        "interestedIn" to interestedIn
                                     )
-                                    onUpdateProfile(updated)
-                                    isEditing = false
-                                    isSaving = false
-                                    Toast.makeText(context, "Profile updated successfully! ✅", Toast.LENGTH_SHORT).show()
-                                    db.collection("users").document(currentUserId)
-                                        .set(updated, SetOptions.merge())
+                                    try {
+                                        db.collection("users").document(currentUserId)
+                                            .set(profileUpdates, SetOptions.merge())
+                                            .await()
+                                        val updated = currentUser.copy(
+                                            uid = currentUserId,
+                                            name = targetName,
+                                            nameLower = targetNameLower,
+                                            age = parsedAge,
+                                            city = targetCity,
+                                            profession = targetProfession,
+                                            education = targetEducation,
+                                            hobbies = targetHobbies,
+                                            bio = targetBio,
+                                            photo = safePhoto,
+                                            gender = gender,
+                                            interestedIn = interestedIn
+                                        )
+                                        name = targetName
+                                        saveProfileToPrefs(
+                                            context.getSharedPreferences("livetogather_user_prefs", Context.MODE_PRIVATE),
+                                            updated
+                                        )
+                                        isEditing = false
+                                        isSaving = false
+                                        Toast.makeText(context, "Profile updated successfully! ✅", Toast.LENGTH_SHORT).show()
+                                    } catch (e: Exception) {
+                                        isSaving = false
+                                        Toast.makeText(context, "Save failed: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             },
                             enabled = !isSaving,
@@ -8677,11 +8784,11 @@ fun ProfileAttributeRow(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(icon, fontSize = 13.sp)
             Spacer(modifier = Modifier.width(8.dp))
-            Text(label, color = Color.LightGray, fontSize = 12.sp)
+            Text(label, color = Color(0xFF475569), fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
         Text(
             text = value,
-            color = Color.White,
+            color = Color(0xFF0F172A),
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
         )

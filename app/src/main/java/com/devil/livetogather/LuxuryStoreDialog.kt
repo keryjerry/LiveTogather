@@ -472,7 +472,16 @@ fun LuxuryStoreDialog(
                                             if (vipLvl in 1..5) {
                                                 updates.putAll(getVipSuiteUpdates(vipLvl, targetEquipId.isNotBlank()))
                                             }
-                                            db.collection("users").document(currentUser.uid).update(updates)
+                                            val targetUid = currentUser.uid.ifBlank {
+                                                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
+                                            }
+                                            if (targetUid.isNotBlank()) {
+                                                db.collection("users").document(targetUid)
+                                                    .set(updates, com.google.firebase.firestore.SetOptions.merge())
+                                                    .addOnFailureListener { e ->
+                                                        android.util.Log.e("LuxuryStore", "Equip update failed: ${e.localizedMessage}")
+                                                    }
+                                            }
                                             val prefs = context.getSharedPreferences("livetogather_user_prefs", android.content.Context.MODE_PRIVATE)
                                             when {
                                                 isMicEffect -> prefs.edit().putString("profile_active_mic_effect", targetEquipId).apply()
@@ -743,7 +752,10 @@ fun StoreItemCard(
     })))
     val isEquipped = !isMicLink && when {
         isMicEffect -> currentUser.activeMicEffect == item.id
-        isAvatarFrame -> currentUser.activeFrame == item.id
+        isAvatarFrame -> {
+            val itemVip = extractVipLevelFromId(item.id)
+            currentUser.activeFrame == item.id || (itemVip in 1..5 && extractVipLevelFromId(currentUser.activeFrame) == itemVip)
+        }
         else -> false
     }
     val hasVideo = item.videoRes != 0

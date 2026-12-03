@@ -32,12 +32,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -917,14 +922,64 @@ fun RecipientSelectionGridDialog(
 // -------------------------------------------------------------------------
 // 6. REALISTIC 3D MICRO-GIFT FLIGHT & FIRECRACKER BURST OVERLAY
 // -------------------------------------------------------------------------
+class GiftTargetRegistry {
+    var overlayOriginInRoot: Offset by mutableStateOf(Offset.Zero)
+    val centersByKey = mutableStateMapOf<String, Offset>()
+    var isPkActive: Boolean by mutableStateOf(false)
+    val pkParticipantScores = mutableStateMapOf<String, Long>()
+
+    fun register(seatIndex: Int, uid: String, centerInRoot: Offset) {
+        if (seatIndex >= 0) centersByKey["seat:$seatIndex"] = centerInRoot
+        if (uid.isNotBlank()) centersByKey["uid:$uid"] = centerInRoot
+    }
+
+    fun resolveCenterDp(
+        uid: String,
+        seatIndex: Int,
+        overlayWidthPx: Float,
+        overlayHeightPx: Float,
+        density: Density
+    ): Pair<Float, Float>? {
+        if (overlayWidthPx <= 0f || overlayHeightPx <= 0f) return null
+        val centerInRoot = uid.takeIf { it.isNotBlank() }?.let { centersByKey["uid:$it"] }
+            ?: seatIndex.takeIf { it >= 0 }?.let { centersByKey["seat:$it"] }
+            ?: return null
+        val relX = centerInRoot.x - overlayOriginInRoot.x - (overlayWidthPx / 2f)
+        val relY = centerInRoot.y - overlayOriginInRoot.y - (overlayHeightPx / 2f)
+        return with(density) { Pair(relX.toDp().value, relY.toDp().value) }
+    }
+}
+
+val LocalGiftTargetRegistry = compositionLocalOf<GiftTargetRegistry?> { null }
+
+private data class MicroGiftTarget(
+    val uid: String,
+    val seatIndex: Int,
+    val coordsDp: Pair<Float, Float>
+)
+
+private fun fallbackSeatOffsetDp(seatIndex: Int): Pair<Float, Float> = when (seatIndex) {
+    0 -> Pair(-115f, -240f)
+    1 -> Pair(-38f, -240f)
+    2 -> Pair(38f, -240f)
+    3 -> Pair(115f, -240f)
+    4 -> Pair(-115f, -140f)
+    5 -> Pair(-38f, -140f)
+    6 -> Pair(38f, -140f)
+    7 -> Pair(115f, -140f)
+    else -> Pair(0f, -180f)
+}
+
 @Composable
 fun MicroGiftFlightAndBurstOverlay(
     giftEvent: GiftEvent,
     onFinished: () -> Unit,
     isVideoRoom: Boolean = false
 ) {
-    // Slower, dramatic, highly visible flight & celebration duration (4.2 seconds)
-    val duration = 4200L
+    val targetRegistry = LocalGiftTargetRegistry.current
+    val density = LocalDensity.current
+    var overlaySizePx by remember { mutableStateOf(IntSize.Zero) }
+
     val transition = rememberInfiniteTransition(label = "micro_anim")
 
     // Rotation angle for burst sparkles
@@ -943,22 +998,6 @@ fun MicroGiftFlightAndBurstOverlay(
         label = "burst_pulse"
     )
 
-    // Progression of flight (0.0f -> 1.0f)
-    var progress by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(giftEvent.id) {
-        val startTime = SystemClock.uptimeMillis()
-        while (true) {
-            val elapsed = SystemClock.uptimeMillis() - startTime
-            val p = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
-            progress = p
-            if (p >= 1f) {
-                onFinished()
-                break
-            }
-            delay(16)
-        }
-    }
-
     // Determine drawable
     val drawableId = remember(giftEvent.giftId) {
         giftEvent.drawableResId.takeIf { it != 0 }
@@ -966,41 +1005,84 @@ fun MicroGiftFlightAndBurstOverlay(
             ?: R.drawable.gift_single_rose
     }
 
-    // Target positions: In Video Room (no mic seats), target EXACT middle of the screen!
+    // Build ordered sequential targets using live measured profile/mic coordinates
     val isCenterVideoTarget = isVideoRoom || giftEvent.targetMicSeatIndex == -99
-    val targetCoordinates = remember(giftEvent.targetMicSeatIndex, isVideoRoom) {
-        if (isCenterVideoTarget) {
-            listOf(Pair(0f, 0f)) // Center of screen
-        } else if (giftEvent.targetMicSeatIndex == -1) {
-            listOf(
-                Pair(-115f, -240f), // Mic 0 (Host)
-                Pair(-38f, -240f),  // Mic 1
-                Pair(38f, -240f),   // Mic 2
-                Pair(115f, -240f),  // Mic 3
-                Pair(-115f, -140f), // Mic 4
-                Pair(-38f, -140f),  // Mic 5
-                Pair(38f, -140f),   // Mic 6
-                Pair(115f, -140f)   // Mic 7
-            )
-        } else {
-            val single = when (giftEvent.targetMicSeatIndex) {
-                0 -> Pair(-115f, -240f)
-                1 -> Pair(-38f, -240f)
-                2 -> Pair(38f, -240f)
-                3 -> Pair(115f, -240f)
-                4 -> Pair(-115f, -140f)
-                5 -> Pair(-38f, -140f)
-                6 -> Pair(38f, -140f)
-                7 -> Pair(115f, -140f)
-                else -> Pair(0f, 0f)
+    val targets = remember(
+        giftEvent.id,
+        giftEvent.receiverUserIds,
+        giftEvent.targetUserId,
+        giftEvent.targetMicSeatIndex,
+        isVideoRoom,
+        overlaySizePx,
+        targetRegistry?.overlayOriginInRoot,
+        targetRegistry?.centersByKey?.toMap()
+    ) {
+        val w = overlaySizePx.width.toFloat()
+        val h = overlaySizePx.height.toFloat()
+        val orderedUids = when {
+            giftEvent.receiverUserIds.isNotEmpty() -> giftEvent.receiverUserIds.distinct()
+            giftEvent.targetUserId.isNotBlank() -> listOf(giftEvent.targetUserId)
+            else -> emptyList()
+        }
+
+        if (orderedUids.isNotEmpty()) {
+            orderedUids.mapIndexed { idx, uid ->
+                val seatHint = if (orderedUids.size == 1 && giftEvent.targetMicSeatIndex >= 0) giftEvent.targetMicSeatIndex else idx
+                val live = targetRegistry?.resolveCenterDp(uid, seatHint, w, h, density)
+                val fallback = if (isCenterVideoTarget) Pair(0f, 0f) else fallbackSeatOffsetDp(seatHint)
+                MicroGiftTarget(uid = uid, seatIndex = seatHint, coordsDp = live ?: fallback)
             }
-            listOf(single)
+        } else if (isCenterVideoTarget) {
+            val live = targetRegistry?.resolveCenterDp("", 0, w, h, density)
+            listOf(MicroGiftTarget(uid = "", seatIndex = 0, coordsDp = live ?: Pair(0f, 0f)))
+        } else if (giftEvent.targetMicSeatIndex == -1) {
+            (0..7).mapNotNull { seatIdx ->
+                val live = targetRegistry?.resolveCenterDp("", seatIdx, w, h, density)
+                if (live != null) {
+                    MicroGiftTarget(uid = "", seatIndex = seatIdx, coordsDp = live)
+                } else {
+                    MicroGiftTarget(uid = "", seatIndex = seatIdx, coordsDp = fallbackSeatOffsetDp(seatIdx))
+                }
+            }
+        } else {
+            val seatIdx = giftEvent.targetMicSeatIndex
+            val live = targetRegistry?.resolveCenterDp("", seatIdx, w, h, density)
+            listOf(MicroGiftTarget(uid = "", seatIndex = seatIdx, coordsDp = live ?: fallbackSeatOffsetDp(seatIdx)))
         }
     }
+
+    val safeTargets = targets.ifEmpty { listOf(MicroGiftTarget("", -1, Pair(0f, 0f))) }
+    val slotDurationMs = remember(safeTargets.size) {
+        if (safeTargets.size <= 1) 2600L
+        else (5600L / safeTargets.size).coerceIn(650L, 1400L)
+    }
+    val totalDurationMs = slotDurationMs * safeTargets.size
+
+    var elapsedMs by remember(giftEvent.id) { mutableLongStateOf(0L) }
+    LaunchedEffect(giftEvent.id, totalDurationMs) {
+        val startTime = SystemClock.uptimeMillis()
+        while (true) {
+            val elapsed = SystemClock.uptimeMillis() - startTime
+            elapsedMs = elapsed.coerceIn(0L, totalDurationMs)
+            if (elapsed >= totalDurationMs) {
+                onFinished()
+                break
+            }
+            delay(16)
+        }
+    }
+
+    val currentTargetIdx = (elapsedMs / slotDurationMs).toInt().coerceIn(0, safeTargets.lastIndex)
+    val slotProgress = ((elapsedMs % slotDurationMs).toFloat() / slotDurationMs.toFloat()).coerceIn(0f, 1f)
+    val activeTarget = safeTargets[currentTargetIdx]
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                overlaySizePx = coords.size
+                targetRegistry?.overlayOriginInRoot = coords.positionInRoot()
+            }
             .background(Color.Transparent),
         contentAlignment = Alignment.Center
     ) {
@@ -1060,77 +1142,74 @@ fun MicroGiftFlightAndBurstOverlay(
             }
         }
 
-        // 2. FLIGHT TRAJECTORY (0.0f to 0.45f) & MULTI-TARGET FIRECRACKER BURST (0.45f to 1.0f)
-        val isBurstPhase = progress > 0.45f
+        // 2. SEQUENTIAL PROFILE-TARGETED FLIGHT (0.0f..0.48f) & TOUCH BURST (0.48f..1.0f)
+        val (targetX, targetY) = activeTarget.coordsDp
+        val isBurstPhase = slotProgress > 0.48f
 
         if (!isBurstPhase) {
-            val flightP = (progress / 0.45f).coerceIn(0f, 1f)
-            val startX = if (isCenterVideoTarget) 0f else 260f
-            val startY = if (isCenterVideoTarget) 320f else 560f
+            val flightP = (slotProgress / 0.48f).coerceIn(0f, 1f)
+            val startX = 0f
+            val startY = 280f
+            val ctrlX = ((startX + targetX) / 2f) + (if (targetX >= 0f) -36f else 36f)
+            val ctrlY = minOf(startY, targetY) - 60f
+            val currentX = (1 - flightP) * (1 - flightP) * startX + 2 * (1 - flightP) * flightP * ctrlX + flightP * flightP * targetX
+            val currentY = (1 - flightP) * (1 - flightP) * startY + 2 * (1 - flightP) * flightP * ctrlY + flightP * flightP * targetY
 
-            targetCoordinates.forEach { (targetX, targetY) ->
-                val ctrlX = if (isCenterVideoTarget) 0f else ((startX + targetX) / 2f + 40f)
-                val ctrlY = if (isCenterVideoTarget) 120f else 80f
-                val currentX = (1 - flightP) * (1 - flightP) * startX + 2 * (1 - flightP) * flightP * ctrlX + flightP * flightP * targetX
-                val currentY = (1 - flightP) * (1 - flightP) * startY + 2 * (1 - flightP) * flightP * ctrlY + flightP * flightP * targetY
-
-                Box(
-                    modifier = Modifier
-                        .offset(x = currentX.dp, y = currentY.dp)
-                        .graphicsLayer(
-                            rotationZ = (flightP * (if (isCenterVideoTarget) 12f else 20f)),
-                            scaleX = (0.75f + flightP * (if (isCenterVideoTarget) 0.65f else 0.45f)),
-                            scaleY = (0.75f + flightP * (if (isCenterVideoTarget) 0.65f else 0.45f))
-                        )
-                ) {
-                    Image(
-                        painter = painterResource(id = drawableId),
-                        contentDescription = giftEvent.giftName,
-                        modifier = Modifier.size(if (isCenterVideoTarget) 110.dp else if (targetCoordinates.size > 1) 60.dp else 90.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .offset(x = currentX.dp, y = currentY.dp)
+                    .graphicsLayer(
+                        rotationZ = flightP * 14f,
+                        scaleX = 0.90f + flightP * 0.25f,
+                        scaleY = 0.90f + flightP * 0.25f
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = drawableId),
+                    contentDescription = giftEvent.giftName,
+                    modifier = Modifier.size(if (isCenterVideoTarget) 104.dp else 88.dp),
+                    contentScale = ContentScale.Fit
+                )
             }
         } else {
-            // Burst Phase: Firecracker explosion over center of screen (or over seats in audio room)
-            val burstP = ((progress - 0.45f) / 0.55f).coerceIn(0f, 1f)
-            val burstAlpha = (1f - (burstP * burstP)).coerceIn(0f, 1f)
+            // Burst Phase: Touches & blasts right on the selected recipient's profile/mic at 100% full visibility!
+            val burstP = ((slotProgress - 0.48f) / 0.52f).coerceIn(0f, 1f)
+            val burstAlpha = if (burstP > 0.90f) ((1f - burstP) * 10f).coerceIn(0f, 1f) else 1f
 
-            targetCoordinates.forEach { (targetX, targetY) ->
+            Box(
+                modifier = Modifier
+                    .offset(x = targetX.dp, y = targetY.dp)
+                    .graphicsLayer(alpha = burstAlpha),
+                contentAlignment = Alignment.Center
+            ) {
+                // Expanding Firecracker Sparkler Rays
                 Box(
                     modifier = Modifier
-                        .offset(x = targetX.dp, y = targetY.dp)
-                        .graphicsLayer(alpha = burstAlpha),
-                    contentAlignment = Alignment.Center
-                ) {
-                    // Expanding Firecracker Sparkler Rays
-                    Box(
-                        modifier = Modifier
-                            .size(if (isCenterVideoTarget) 260.dp else if (targetCoordinates.size > 1) 120.dp else 190.dp)
-                            .graphicsLayer(rotationZ = burstRotation, scaleX = burstPulse, scaleY = burstPulse)
-                            .border(
-                                if (isCenterVideoTarget) 3.dp else 2.dp,
-                                Brush.sweepGradient(listOf(BrandGold, Color(0xFFFF4081), Color(0xFFFF9800), BrandGold)),
-                                CircleShape
-                            )
-                    )
+                        .size(if (isCenterVideoTarget) 210.dp else 132.dp)
+                        .graphicsLayer(rotationZ = burstRotation, scaleX = burstPulse, scaleY = burstPulse)
+                        .border(
+                            if (isCenterVideoTarget) 3.dp else 2.5.dp,
+                            Brush.sweepGradient(listOf(BrandGold, Color(0xFFFF4081), Color(0xFFFF9800), BrandGold)),
+                            CircleShape
+                        )
+                )
 
-                    // Sparkler Starburst Emojis
-                    Text(
-                        if (isCenterVideoTarget) "💥 🎆 ✨ 🎆 💥" else "💥 ✨",
-                        fontSize = if (isCenterVideoTarget) 36.sp else if (targetCoordinates.size > 1) 22.sp else 34.sp
-                    )
+                // Sparkler Starburst Emojis
+                Text(
+                    if (isCenterVideoTarget) "💥 🎆 ✨ 🎆 💥" else "💥 ✨",
+                    fontSize = if (isCenterVideoTarget) 34.sp else 26.sp
+                )
 
-                    // Central 3D Gift Scaled Up During Blast
-                    Image(
-                        painter = painterResource(id = drawableId),
-                        contentDescription = giftEvent.giftName,
-                        modifier = Modifier
-                            .size(if (isCenterVideoTarget) 140.dp else if (targetCoordinates.size > 1) 64.dp else 100.dp)
-                            .graphicsLayer(scaleX = (1.0f + burstP * 0.4f), scaleY = (1.0f + burstP * 0.4f)),
-                        contentScale = ContentScale.Fit
-                    )
-                }
+                // Central 3D Gift Scaled Up During Touch Blast (100% opaque, zero haze/box)
+                Image(
+                    painter = painterResource(id = drawableId),
+                    contentDescription = giftEvent.giftName,
+                    modifier = Modifier
+                        .size(if (isCenterVideoTarget) 124.dp else 96.dp)
+                        .graphicsLayer(scaleX = 1.0f + burstP * 0.25f, scaleY = 1.0f + burstP * 0.25f),
+                    contentScale = ContentScale.Fit
+                )
             }
         }
     }

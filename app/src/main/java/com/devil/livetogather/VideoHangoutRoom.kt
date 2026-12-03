@@ -16,7 +16,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
@@ -519,8 +522,14 @@ fun VideoHangoutRoomDialog(
                     if (latest != null) {
                         val now = System.currentTimeMillis()
                         if (now - latest.timestamp < 15000L && latest.id != activeGiftEvent?.id) {
-                            val isPlayingVideoGift = activeGiftEvent?.animationType.equals("video_mp4", ignoreCase = true)
-                            if (!isPlayingVideoGift || latest.senderId == currentUser.uid) {
+                            val isPlayingVideoGift = activeGiftEvent?.let {
+                                it.animationType.equals("video_mp4", ignoreCase = true) ||
+                                    it.giftId.endsWith("_mp4", ignoreCase = true) ||
+                                    it.giftId.startsWith("hindi_romantic_", ignoreCase = true) ||
+                                    it.giftId.startsWith("proposal_ring_", ignoreCase = true) ||
+                                    VIDEO_GIFT_CATALOG.any { g -> g.id == it.giftId }
+                            } ?: false
+                            if (!isPlayingVideoGift) {
                                 activeGiftEvent = latest
                             }
                         }
@@ -757,10 +766,11 @@ fun VideoHangoutRoomDialog(
         val curHostName = room.hostName.ifBlank { "Host" }
         val curHostPhoto = room.hostPhotoUrl
 
-        val existingChallenger = activeMembers.find { it.role == "co_host" || (it.uid.isNotBlank() && it.uid != curHostId) }
-        val finalChallengerUid = if (room.pkHost2Uid.isNotBlank() && room.pkHost2Uid != "guest_challenger") room.pkHost2Uid else (existingChallenger?.uid ?: "guest_challenger")
-        val finalChallengerName = if (room.pkHost2Name.isNotBlank() && room.pkHost2Name != "Challenger Star") room.pkHost2Name else (existingChallenger?.name ?: "Challenger Star")
-        val finalChallengerPhoto = if (room.pkHost2Photo.isNotBlank()) room.pkHost2Photo else (existingChallenger?.photoUrl ?: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d")
+        val existingChallenger = activeMembers.find { (it.role == "co_host" || it.uid != curHostId) && it.uid.isNotBlank() && it.uid != curHostId }
+        val validExistingUid = room.pkHost2Uid.takeIf { it.isNotBlank() && it != "guest_challenger" && it != curHostId }
+        val finalChallengerUid = validExistingUid ?: (existingChallenger?.uid ?: "guest_challenger")
+        val finalChallengerName = if (validExistingUid != null && room.pkHost2Name.isNotBlank() && room.pkHost2Name != curHostName) room.pkHost2Name else (existingChallenger?.name ?: "Challenger Star")
+        val finalChallengerPhoto = if (validExistingUid != null && room.pkHost2Photo.isNotBlank()) room.pkHost2Photo else (existingChallenger?.photoUrl ?: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d")
 
         val updates = mapOf<String, Any>(
             "isPkActive" to true,
@@ -1009,6 +1019,8 @@ fun VideoHangoutRoomDialog(
 
         BackHandler { showExitOrKeepDialog = true }
 
+        val giftTargetRegistry = remember { GiftTargetRegistry() }
+        CompositionLocalProvider(LocalGiftTargetRegistry provides giftTargetRegistry) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2681,9 +2693,26 @@ fun VideoHangoutRoomDialog(
                                     targetUserName = targetUserName
                                 )
                                 if (room.isPkActive) {
-                                    db.collection("rooms").document(room.id).update(
-                                        "pkHost1Score", com.google.firebase.firestore.FieldValue.increment(totalCost)
-                                    ).addOnFailureListener { error -> Log.e("VideoHangoutRoom", "Failed to update PK gift score.", error) }
+                                    val perRecipientCost = giftItem.cost * quantity
+                                    val pkScoreUpdates = mutableMapOf<String, Any>()
+                                    var blueDelta = 0L
+                                    var redDelta = 0L
+                                    recipientUids.forEach { rUid ->
+                                        if (rUid.isNotBlank()) {
+                                            pkScoreUpdates["pkParticipantScores.$rUid"] = com.google.firebase.firestore.FieldValue.increment(perRecipientCost)
+                                            if (rUid == room.pkHost2Uid && room.pkHost2Uid.isNotBlank()) {
+                                                redDelta += perRecipientCost
+                                            } else {
+                                                blueDelta += perRecipientCost
+                                            }
+                                        }
+                                    }
+                                    if (blueDelta > 0L) pkScoreUpdates["pkHost1Score"] = com.google.firebase.firestore.FieldValue.increment(blueDelta)
+                                    if (redDelta > 0L) pkScoreUpdates["pkHost2Score"] = com.google.firebase.firestore.FieldValue.increment(redDelta)
+                                    if (pkScoreUpdates.isNotEmpty()) {
+                                        db.collection("rooms").document(room.id).update(pkScoreUpdates)
+                                            .addOnFailureListener { error -> Log.e("VideoHangoutRoom", "Failed to update PK gift score.", error) }
+                                    }
                                 }
                                 showGiftStoreDialog = false
                             }.addOnFailureListener { error ->
@@ -3042,6 +3071,7 @@ fun VideoHangoutRoomDialog(
                 )
             }
         }
+        }
     }
 
 // -------------------------------------------------------------
@@ -3057,7 +3087,20 @@ fun VideoStreamCell(
     onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.background(Color(0xFF0F172A))) {
+    val giftTargetRegistry = LocalGiftTargetRegistry.current
+    Box(
+        modifier = modifier
+            .background(Color(0xFF0F172A))
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                val size = coords.size
+                giftTargetRegistry?.register(
+                    seatIndex = if (isHostSlot) 0 else -1,
+                    uid = member.uid,
+                    centerInRoot = Offset(pos.x + size.width / 2f, pos.y + size.height / 2f)
+                )
+            }
+    ) {
         if (isOffline && isHostSlot) {
             // Clean Offline / Paused Standby Card
             Box(
@@ -3767,6 +3810,16 @@ fun VideoLayout2P(
                             }
                         }
 
+                        val isPkEnded = room.pkStatus == "ended"
+                        if (isPkEnded) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val winTxt = when {
+                                scoreBlue > scoreRed -> "🎉 CONGRATULATIONS! ${room.pkHost1Name.ifBlank { "Blue" }} VICTORY (${"%,d".format(scoreBlue)} 💎) • ${room.pkHost2Name.ifBlank { "Red" }} DEFEATED"
+                                scoreRed > scoreBlue -> "🎉 CONGRATULATIONS! ${room.pkHost2Name.ifBlank { "Red" }} VICTORY (${"%,d".format(scoreRed)} 💎) • ${room.pkHost1Name.ifBlank { "Blue" }} DEFEATED"
+                                else -> "🤝 PK DRAW! Both tied at ${"%,d".format(scoreBlue)} 💎"
+                            }
+                            Text(winTxt, color = BrandGold, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
 
                         // Tug-of-War Score Bar

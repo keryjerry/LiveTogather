@@ -1987,23 +1987,38 @@ fun VipCenterDialog(
                             Button(
                                 onClick = {
                                     val prefs = context.getSharedPreferences("livetogather_user_prefs", android.content.Context.MODE_PRIVATE)
+                                    val targetUid = vipUser.uid.ifBlank {
+                                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
+                                    }
+                                    if (targetUid.isBlank()) {
+                                        Toast.makeText(context, "Session error: please re-login.", Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
                                     if (isWorn) {
                                         // Unwear: Remove VIP dressing up suite
                                         val updates = getVipSuiteUpdates(currentTier.level, equip = false)
-                                        db.collection("users").document(vipUser.uid).update(updates)
+                                        db.collection("users").document(targetUid)
+                                            .set(updates, com.google.firebase.firestore.SetOptions.merge())
+                                            .addOnFailureListener { e ->
+                                                Toast.makeText(context, "Unwear sync failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                                            }
                                         prefs.edit()
                                             .putString("profile_active_frame", "")
                                             .putString("profile_active_border_frame", "")
                                             .putString("profile_active_chat_frame", "")
                                             .apply()
-                                        val updatedUser = vipUser.applyVipSuite(currentTier.level, equip = false)
+                                        val updatedUser = vipUser.copy(uid = targetUid).applyVipSuite(currentTier.level, equip = false)
                                         liveUser = updatedUser
                                         onProfileUpdated(updatedUser)
                                         Toast.makeText(context, "VIP Suite Unworn (हटा दिया गया)", Toast.LENGTH_SHORT).show()
                                     } else {
                                         // Wear: Equip entire VIP suite (Frame, Border, Chat Frame, Arch, Cover, Entrance, Level)
                                         val updates = getVipSuiteUpdates(currentTier.level, equip = true)
-                                        db.collection("users").document(vipUser.uid).update(updates)
+                                        db.collection("users").document(targetUid)
+                                            .set(updates, com.google.firebase.firestore.SetOptions.merge())
+                                            .addOnFailureListener { e ->
+                                                Toast.makeText(context, "Wear sync failed: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+                                            }
                                         prefs.edit()
                                             .putString("profile_active_frame", "vip_suite_frame_${currentTier.level}")
                                             .putString("profile_active_border_frame", "vip_border_${currentTier.level}")
@@ -2011,7 +2026,7 @@ fun VipCenterDialog(
                                             .putInt("profile_vip_level", currentTier.level)
                                             .putString("profile_plan", "VIP ${currentTier.level}")
                                             .apply()
-                                        val updatedUser = vipUser.applyVipSuite(currentTier.level, equip = true)
+                                        val updatedUser = vipUser.copy(uid = targetUid).applyVipSuite(currentTier.level, equip = true)
                                         liveUser = updatedUser
                                         onProfileUpdated(updatedUser)
                                         Toast.makeText(context, "👑 ${currentTier.name} Suite Worn (वियर हो गया)!", Toast.LENGTH_SHORT).show()

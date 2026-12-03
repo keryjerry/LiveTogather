@@ -30,6 +30,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -760,128 +762,247 @@ fun LiveRoomPkBattleArena(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // HOST 1 (BLUE) vs HOST 2 (RED)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Host 1
+            // MULTI-PARTICIPANT LIST (4P / 5P) OR 2P HOST 1 vs HOST 2
+            val multiParticipants = room.pkParticipants
+            if (multiParticipants.size > 2) {
+                val maxPartScore = multiParticipants.maxOfOrNull { p ->
+                    val pUid = p["uid"]?.toString() ?: ""
+                    room.pkParticipantScores[pUid] ?: (p["score"] as? Number)?.toLong() ?: 0L
+                }?.coerceAtLeast(1L) ?: 1L
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, Color(0xFF00E5FF), CircleShape)
-                    ) {
-                        AsyncImage(
-                            model = room.pkHost1Photo,
-                            contentDescription = room.pkHost1Name,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = room.pkHost1Name.ifBlank { "Host 1" },
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isPkEnded) {
-                        if (scoreBlue > scoreRed) {
-                            Text("🏆 VICTORY!", color = BrandGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        } else if (scoreRed > scoreBlue) {
-                            Text("💀 DEFEAT", color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        } else {
-                            Text("🤝 DRAW", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                    multiParticipants.forEachIndexed { idx, p ->
+                        val pUid = p["uid"]?.toString() ?: ""
+                        val pName = p["name"]?.toString()?.ifBlank { "Player ${idx + 1}" } ?: "Player ${idx + 1}"
+                        val pPhoto = p["photo"]?.toString() ?: ""
+                        val pScore = room.pkParticipantScores[pUid] ?: (p["score"] as? Number)?.toLong() ?: 0L
+                        val isTopWinner = isPkEnded && pScore > 0L && pScore == multiParticipants.maxOfOrNull { x ->
+                            room.pkParticipantScores[x["uid"]?.toString() ?: ""] ?: 0L
                         }
-                    } else {
-                        Button(
-                            onClick = onBoostBlue,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0091EA)),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(24.dp).padding(top = 2.dp)
+                        Surface(
+                            color = if (isTopWinner) Color(0xFF2B1C08) else Color(0xFF141827).copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (isTopWinner) BrandGold else Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("⚡ Boost Blue", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    AsyncImage(
+                                        model = pPhoto,
+                                        contentDescription = pName,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .border(1.5.dp, if (isTopWinner) BrandGold else Color(0xFF00E5FF), CircleShape),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = pName,
+                                            color = Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "💎 ${"%,d".format(pScore)} Diamonds",
+                                            color = BrandGold,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { (pScore.toFloat() / maxPartScore.toFloat()).coerceIn(0.05f, 1f) },
+                                            color = if (isTopWinner) BrandGold else Color(0xFF00E5FF),
+                                            trackColor = Color.White.copy(alpha = 0.12f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "💎 ${"%,d".format(pScore)}",
+                                        color = BrandGold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    if (isPkEnded) {
+                                        Text(
+                                            text = if (isTopWinner) "🏆 VICTORY!" else "💀 DEFEATED",
+                                            color = if (isTopWinner) BrandGold else Color(0xFFFF5252),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-
-                // Center VS Emblem
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+            } else {
+                // HOST 1 (BLUE) vs HOST 2 (RED)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_pk_flame_vs),
-                        contentDescription = "VS Flame",
-                        modifier = Modifier
-                            .size(42.dp)
-                            .scale(flameScale)
-                    )
-                }
-
-                // Host 2
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, Color(0xFFFF1744), CircleShape)
+                    // Host 1
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        AsyncImage(
-                            model = room.pkHost2Photo,
-                            contentDescription = room.pkHost2Name,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, Color(0xFF00E5FF), CircleShape)
+                        ) {
+                            AsyncImage(
+                                model = room.pkHost1Photo,
+                                contentDescription = room.pkHost1Name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = room.pkHost1Name.ifBlank { "Host 1" },
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "💎 ${"%,d".format(scoreBlue)}",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (isPkEnded) {
+                            if (scoreBlue > scoreRed) {
+                                Text("🏆 VICTORY!", color = BrandGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            } else if (scoreRed > scoreBlue) {
+                                Text("💀 DEFEATED", color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            } else {
+                                Text("🤝 DRAW", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
+                        } else {
+                            Button(
+                                onClick = onBoostBlue,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0091EA)),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(24.dp).padding(top = 2.dp)
+                            ) {
+                                Text("⚡ Boost Blue", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Center VS Emblem
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_pk_flame_vs),
+                            contentDescription = "VS Flame",
+                            modifier = Modifier
+                                .size(42.dp)
+                                .scale(flameScale)
                         )
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = room.pkHost2Name.ifBlank { "Host 2" },
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isPkEnded) {
-                        if (scoreRed > scoreBlue) {
-                            Text("🏆 VICTORY!", color = BrandGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        } else if (scoreBlue > scoreRed) {
-                            Text("💀 DEFEAT", color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        } else {
-                            Text("🤝 DRAW", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                        }
-                    } else {
-                        Button(
-                            onClick = onBoostRed,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1744)),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.height(24.dp).padding(top = 2.dp)
+
+                    // Host 2
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, Color(0xFFFF1744), CircleShape)
                         ) {
-                            Text("🔥 Boost Red", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            AsyncImage(
+                                model = room.pkHost2Photo,
+                                contentDescription = room.pkHost2Name,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = room.pkHost2Name.ifBlank { "Host 2" },
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "💎 ${"%,d".format(scoreRed)}",
+                            color = Color(0xFFFF6B81),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (isPkEnded) {
+                            if (scoreRed > scoreBlue) {
+                                Text("🏆 VICTORY!", color = BrandGold, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            } else if (scoreBlue > scoreRed) {
+                                Text("💀 DEFEATED", color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            } else {
+                                Text("🤝 DRAW", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
+                        } else {
+                            Button(
+                                onClick = onBoostRed,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1744)),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(24.dp).padding(top = 2.dp)
+                            ) {
+                                Text("🔥 Boost Red", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
 
             if (isPkEnded) {
-                val winnerText = when {
-                    scoreBlue > scoreRed -> "🏆 WINNER: ${room.pkHost1Name.ifBlank { "Blue Team" }} (${"%,d".format(scoreBlue)} pts)"
-                    scoreRed > scoreBlue -> "🏆 WINNER: ${room.pkHost2Name.ifBlank { "Red Team" }} (${"%,d".format(scoreRed)} pts)"
-                    else -> "🤝 PK DRAW! Both teams tied at ${"%,d".format(scoreBlue)} pts"
+                val winnerText = if (multiParticipants.size > 2) {
+                    val top = multiParticipants.maxByOrNull { p ->
+                        room.pkParticipantScores[p["uid"]?.toString() ?: ""] ?: 0L
+                    }
+                    val topUid = top?.get("uid")?.toString() ?: ""
+                    val topName = top?.get("name")?.toString() ?: "Winner"
+                    val topScore = room.pkParticipantScores[topUid] ?: 0L
+                    if (topScore > 0L) "🎉 CONGRATULATIONS! $topName WON (${"%,d".format(topScore)} 💎) 🏆"
+                    else "🤝 PK BATTLE ENDED IN A DRAW!"
+                } else {
+                    when {
+                        scoreBlue > scoreRed -> "🎉 CONGRATULATIONS! ${room.pkHost1Name.ifBlank { "Blue Team" }} WON (${"%,d".format(scoreBlue)} 💎) 🏆"
+                        scoreRed > scoreBlue -> "🎉 CONGRATULATIONS! ${room.pkHost2Name.ifBlank { "Red Team" }} WON (${"%,d".format(scoreRed)} 💎) 🏆"
+                        else -> "🤝 PK DRAW! Both teams tied at ${"%,d".format(scoreBlue)} 💎"
+                    }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
@@ -2821,9 +2942,9 @@ fun RoomMemberProfileSheet(
     onToggleAdmin: ((RoomMember) -> Unit)? = null,
     onInviteToVideo: ((RoomMember) -> Unit)? = null,
     onOpenGiftCenter: ((RoomMember) -> Unit)? = null,
-    showRoomActions: Boolean = true
-,
-    micSeats: List<MicSeat> = emptyList()
+    showRoomActions: Boolean = true,
+    micSeats: List<MicSeat> = emptyList(),
+    onJoinRoom: ((RoomItem) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isVipOrPlatinum = currentUser.isVipOrPlatinum()
@@ -2839,6 +2960,7 @@ fun RoomMemberProfileSheet(
     var memberFollowerCount by remember { mutableStateOf(userProfile?.followerCount ?: 0) }
     var memberIntimacyCount by remember(member.uid) { mutableIntStateOf(0) }
     var memberAdminRooms by remember { mutableStateOf<List<String>>(userProfile?.adminInRoomIds ?: emptyList()) }
+    var memberActiveRoom by remember(member.uid) { mutableStateOf<RoomItem?>(null) }
     var showAdminRoomsDialog by remember { mutableStateOf(false) }
     var showProfileGiftPicker by remember { mutableStateOf(false) }
     var isSendingProfileGift by remember { mutableStateOf(false) }
@@ -2861,6 +2983,13 @@ fun RoomMemberProfileSheet(
                     memberFollowerCount = snapshot.size()
                 }
             }
+        var userDocAdminRooms by mutableStateOf<List<String>>(userProfile?.adminInRoomIds ?: emptyList())
+        var queriedAdminRoomIds by mutableStateOf<List<String>>(emptyList())
+        var queriedHostRoomIds by mutableStateOf<List<String>>(emptyList())
+        var queriedHostIdRoomIds by mutableStateOf<List<String>>(emptyList())
+        fun refreshAdminRooms() {
+            memberAdminRooms = (userDocAdminRooms + queriedAdminRoomIds + queriedHostRoomIds + queriedHostIdRoomIds).filter { it.isNotBlank() }.distinct()
+        }
         val userDoc = db.collection("users").document(targetUid)
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null && snapshot.exists()) {
@@ -2869,15 +2998,49 @@ fun RoomMemberProfileSheet(
                         liveTargetProfileState.value = liveUser
                     }
                     @Suppress("UNCHECKED_CAST")
-                    val rooms = (snapshot.get("adminInRoomIds") as? List<String>) ?: emptyList()
-                    memberAdminRooms = rooms
+                    userDocAdminRooms = (snapshot.get("adminInRoomIds") as? List<String>) ?: emptyList()
+                    refreshAdminRooms()
+                }
+            }
+        val adminRoomsReg = db.collection("rooms")
+            .whereArrayContains("adminUserIds", targetUid)
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    queriedAdminRoomIds = snap.documents.mapNotNull { d ->
+                        val rid = d.getString("roomId")?.takeIf { it.isNotBlank() } ?: d.id
+                        rid.takeIf { it.isNotBlank() }
+                    }
+                    refreshAdminRooms()
+                }
+            }
+        val hostRoomsReg = db.collection("rooms")
+            .whereEqualTo("hostUid", targetUid)
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    queriedHostRoomIds = snap.documents.mapNotNull { d ->
+                        val rid = d.getString("roomId")?.takeIf { it.isNotBlank() } ?: d.id
+                        rid.takeIf { it.isNotBlank() }
+                    }
+                    refreshAdminRooms()
+                }
+            }
+        val hostIdRoomsReg = db.collection("rooms")
+            .whereEqualTo("hostId", targetUid)
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    queriedHostIdRoomIds = snap.documents.mapNotNull { d ->
+                        val rid = d.getString("roomId")?.takeIf { it.isNotBlank() } ?: d.id
+                        rid.takeIf { it.isNotBlank() }
+                    }
+                    refreshAdminRooms()
                 }
             }
         val intimacyBondsDoc = db.collection("intimacy_bonds")
-            .whereEqualTo("status", "active")
             .addSnapshotListener { snap, _ ->
                 if (snap != null) {
                     val uniquePartners = snap.documents.mapNotNull { d ->
+                        val status = (d.getString("status") ?: "").lowercase()
+                        if (status.isNotEmpty() && status != "active" && status != "accepted") return@mapNotNull null
                         val u1 = d.getString("user1Id") ?: ""
                         val u2 = d.getString("user2Id") ?: ""
                         when (targetUid) {
@@ -2900,8 +3063,71 @@ fun RoomMemberProfileSheet(
         onDispose {
             countDoc.remove()
             userDoc.remove()
+            adminRoomsReg.remove()
+            hostRoomsReg.remove()
+            hostIdRoomsReg.remove()
             intimacyBondsDoc.remove()
             followDoc?.remove()
+        }
+    }
+
+    val targetRoomIdForLiveCheck = (liveTargetProfileState.value?.current_room ?: userProfile?.current_room ?: "").trim()
+    DisposableEffect(member.uid, targetRoomIdForLiveCheck) {
+        val targetUid = member.uid.ifEmpty { currentUser.uid }
+        if (targetRoomIdForLiveCheck.isNotBlank()) {
+            val listener = db.collection("rooms").document(targetRoomIdForLiveCheck).addSnapshotListener { snap, _ ->
+                if (snap != null && snap.exists()) {
+                    val r = parseRoomFromDoc(snap)
+                    if (r != null && !r.isEnded && (r.isLive || r.isHostLive) &&
+                        !r.statusMessage.equals("CLOSED", ignoreCase = true) &&
+                        !r.statusMessage.equals("OFFLINE", ignoreCase = true)
+                    ) {
+                        memberActiveRoom = r
+                    } else {
+                        memberActiveRoom = null
+                    }
+                } else {
+                    memberActiveRoom = null
+                }
+            }
+            onDispose { listener.remove() }
+        } else if (targetUid.isNotBlank()) {
+            val liveRoomsListener = db.collection("rooms")
+                .whereEqualTo("isLive", true)
+                .addSnapshotListener { snap, _ ->
+                    val liveDocs = snap?.documents?.mapNotNull { parseRoomFromDoc(it) }?.filter { r ->
+                        !r.isEnded && (r.isLive || r.isHostLive) &&
+                            !r.statusMessage.equals("CLOSED", ignoreCase = true) &&
+                            !r.statusMessage.equals("OFFLINE", ignoreCase = true) &&
+                            !r.statusMessage.equals("DELETED", ignoreCase = true)
+                    }.orEmpty()
+                    val hostedLive = liveDocs.firstOrNull { r ->
+                        r.hostUid == targetUid || r.hostId == targetUid
+                    }
+                    if (hostedLive != null) {
+                        memberActiveRoom = hostedLive
+                    } else if (liveDocs.isNotEmpty()) {
+                        var found = false
+                        liveDocs.take(12).forEach { candidate ->
+                            db.collection("rooms").document(candidate.id)
+                                .collection("members").document(targetUid)
+                                .get()
+                                .addOnSuccessListener { memSnap ->
+                                    if (!found && memSnap.exists()) {
+                                        found = true
+                                        memberActiveRoom = candidate
+                                    }
+                                }
+                        }
+                        if (!found) memberActiveRoom = null
+                    } else {
+                        memberActiveRoom = null
+                    }
+                }
+            onDispose { liveRoomsListener.remove() }
+        } else {
+            memberActiveRoom = null
+            onDispose {}
         }
     }
 
@@ -3368,6 +3594,109 @@ fun RoomMemberProfileSheet(
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
 
+                            if (memberActiveRoom != null) {
+                                val targetLiveRoom = memberActiveRoom!!
+                                val targetUidForHostCheck = member.uid.ifEmpty { currentUser.uid }
+                                val isLiveHost = targetLiveRoom.hostUid == targetUidForHostCheck || targetLiveRoom.hostId == targetUidForHostCheck
+                                val publicLiveRoomId = remember(targetLiveRoom.id, targetLiveRoom.roomId) {
+                                    when {
+                                        targetLiveRoom.roomId.length == 8 && targetLiveRoom.roomId.all { it.isDigit() } -> targetLiveRoom.roomId
+                                        targetLiveRoom.id.length == 8 && targetLiveRoom.id.all { it.isDigit() } -> targetLiveRoom.id
+                                        else -> (10000000 + kotlin.math.abs(targetLiveRoom.id.hashCode()) % 90000000).toString()
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    color = Color(0xFFF3EEFF),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(
+                                        1.2.dp,
+                                        Brush.horizontalGradient(listOf(Color(0xFFEC4899), Color(0xFF7C3AED), Color(0xFF3B82F6)))
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (targetLiveRoom.id == roomId && roomId.isNotBlank()) {
+                                                Toast.makeText(context, "Already in this live room!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                onDismiss()
+                                                onJoinRoom?.invoke(targetLiveRoom)
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(width = 38.dp, height = 30.dp)
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .background(Color(0xFF7C3AED).copy(alpha = 0.14f))
+                                                    .padding(4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                DenseGalaAudioEqualizer(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    barCount = 12,
+                                                    styleTheme = "event_theme_cyber_neon"
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Surface(
+                                                        color = Color(0xFFFF1744),
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = if (isLiveHost) "🔴 LIVE" else "🎙️ IN ROOM",
+                                                            color = Color.White,
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Black,
+                                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = targetLiveRoom.title.ifBlank { targetLiveRoom.roomName.ifBlank { "Live Room" } },
+                                                        color = Color(0xFF151726),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "ID: $publicLiveRoomId • ${maxOf(1, targetLiveRoom.activeUserCount)} in room",
+                                                    color = Color(0xFF6D28D9),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            color = Color(0xFF7C3AED),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Text(
+                                                text = "Join ➔",
+                                                color = Color.White,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             Spacer(modifier = Modifier.height(10.dp))
 
                             // Real Stats Bar: Followers & Rooms
@@ -3392,7 +3721,10 @@ fun RoomMemberProfileSheet(
                                         Text("Followers", color = Color(0xFF64748B), fontSize = 11.sp)
                                     }
                                     Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color(0xFFCBD5E1)))
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.clickable { showAdminRoomsDialog = true }
+                                    ) {
                                         Text("${memberAdminRooms.size}", color = Color(0xFF1E293B), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                         Text("Admin Rooms", color = Color(0xFF64748B), fontSize = 11.sp)
                                     }
@@ -3401,7 +3733,7 @@ fun RoomMemberProfileSheet(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            // Row 9: Primary Pill Buttons (Chat & Send Gifts)
+                            // Row 9: Primary Pill Buttons (Chat & Follow)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3447,7 +3779,7 @@ fun RoomMemberProfileSheet(
                                     }
                                 }
 
-                                // Send Gifts Button (Orange-Coral Gradient Pill)
+                                // Follow / Following Button (Replaces Send Gifts on Profile Sheet)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -3455,31 +3787,49 @@ fun RoomMemberProfileSheet(
                                         .clip(RoundedCornerShape(50))
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(Color(0xFFF97316), Color(0xFFF43F5E))
+                                                if (isFollowingMember && !isSelf) {
+                                                    listOf(Color(0xFF334155), Color(0xFF1E293B))
+                                                } else {
+                                                    listOf(Color(0xFF3B82F6), Color(0xFF2563EB))
+                                                }
                                             )
                                         )
                                         .clickable {
-                                            if (!isSelf && onOpenGiftCenter != null) {
-                                                onDismiss()
-                                                onOpenGiftCenter(member)
-                                            } else if (!isSelf) {
-                                                showProfileGiftPicker = true
-                                            } else {
+                                            if (isSelf) {
                                                 showFullProfileDialog = true
+                                            } else if (currentUser.uid.isNotBlank() && member.uid.isNotBlank()) {
+                                                val followRef = db.collection("users").document(member.uid)
+                                                    .collection("followers").document(currentUser.uid)
+                                                val followingRef = db.collection("users").document(currentUser.uid)
+                                                    .collection("following").document(member.uid)
+                                                if (isFollowingMember) {
+                                                    followRef.delete()
+                                                    followingRef.delete()
+                                                    isFollowingMember = false
+                                                    Toast.makeText(context, "Unfollowed ${member.name}", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    val now = System.currentTimeMillis()
+                                                    followRef.set(mapOf("uid" to currentUser.uid, "name" to currentUser.name, "timestamp" to now))
+                                                    followingRef.set(mapOf("uid" to member.uid, "name" to member.name, "timestamp" to now))
+                                                    isFollowingMember = true
+                                                    Toast.makeText(context, "Following ${member.name}!", Toast.LENGTH_SHORT).show()
+                                                }
                                             }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("🎁", fontSize = 14.sp)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Send Gifts",
-                                            color = Color.White,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Text(
+                                        text = when {
+                                            isSelf -> "My Profile"
+                                            isFollowingMember -> "✓ Following"
+                                            else -> "+ Follow"
+                                        },
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
 
@@ -3888,13 +4238,14 @@ private fun UserFullProfileDialog(
                 }
         } else null
 
-        // Intimacy bond query (100% real Firestore active bonds only)
+        // Intimacy bond query (100% real Firestore active/accepted bonds only)
         val bondQuery = db.collection("intimacy_bonds")
-            .whereEqualTo("status", "active")
             .addSnapshotListener { snap, _ ->
                 if (snap != null) {
                     val userBonds = snap.documents.filter { d ->
-                        d.getString("user1Id") == profile.uid || d.getString("user2Id") == profile.uid
+                        val status = (d.getString("status") ?: "").lowercase()
+                        val isValidStatus = status.isEmpty() || status == "active" || status == "accepted"
+                        isValidStatus && (d.getString("user1Id") == profile.uid || d.getString("user2Id") == profile.uid)
                     }
                     val uniquePartnerIds = userBonds.mapNotNull { d ->
                         if (d.getString("user1Id") == profile.uid) d.getString("user2Id") else d.getString("user1Id")
@@ -4080,7 +4431,7 @@ private fun UserFullProfileDialog(
                 }
 
                 // B. User Avatar (+ Real-Time Intimacy Partner & Ring ONLY when an active Firestore bond exists — ZERO dummy ring!)
-                val hasRealActiveBond = activeBondsCount > 0 && (partnerName.isNotBlank() || partnerPhoto.isNotBlank())
+                val hasRealActiveBond = activeBondsCount > 0
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4613,12 +4964,13 @@ private fun UserFullProfileDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!isSelf) {
-                        // Follow / Following Button (High contrast, bold, visible)
+                        // Follow / Following Button (Clean single-line pill, aligned with Gift & Chat)
                         Button(
                             onClick = {
                                 if (viewer.uid.isNotBlank() && profile.uid.isNotBlank()) {
@@ -4645,13 +4997,16 @@ private fun UserFullProfileDialog(
                             ),
                             border = BorderStroke(1.2.dp, if (isFollowing) Color(0xFF64748B) else Color(0xFF60A5FA)),
                             shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier.weight(1f).height(44.dp)
                         ) {
                             Text(
                                 text = if (isFollowing) "✓ Following" else "+ Follow",
                                 color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Black
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -4665,9 +5020,17 @@ private fun UserFullProfileDialog(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF97316)),
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
                         ) {
-                            Text("🎁 Gift", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "🎁 Gift",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
 
                         // Chat Button
@@ -4680,9 +5043,17 @@ private fun UserFullProfileDialog(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
                             shape = RoundedCornerShape(50),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
                         ) {
-                            Text("💬 Chat", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "💬 Chat",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     } else {
                         // Viewing Self
@@ -7011,6 +7382,37 @@ fun AudioHangoutRoomDialog(
     var showYouTubeLevelLockedDialog by remember { mutableStateOf(false) }
     var showRoomConversionHubDialog by remember { mutableStateOf(false) }
     var showFamilyInviteDialog by remember { mutableStateOf(false) }
+    var showFamilyLevelDialog by remember { mutableStateOf(false) }
+    val familyMemberXpMap = remember(room.id) { mutableStateMapOf<String, Long>() }
+    val roomFanLevelsMap = remember(room.id) { mutableStateMapOf<String, Int>() }
+    DisposableEffect(room.id) {
+        if (room.id.isBlank()) return@DisposableEffect onDispose {}
+        val fanReg = db.collection("rooms").document(room.id)
+            .collection("fans")
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    roomFanLevelsMap.clear()
+                    snap.documents.forEach { d ->
+                        roomFanLevelsMap[d.id] = (d.getLong("fanLevel") ?: 1L).toInt()
+                    }
+                }
+            }
+        onDispose { fanReg.remove() }
+    }
+    DisposableEffect(room.id, room.isFamilyRoom) {
+        if (!room.isFamilyRoom || room.id.isBlank()) return@DisposableEffect onDispose {}
+        val reg = db.collection("rooms").document(room.id)
+            .collection("family_members")
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    familyMemberXpMap.clear()
+                    snap.documents.forEach { d ->
+                        familyMemberXpMap[d.id] = d.getLong("personalXp") ?: 0L
+                    }
+                }
+            }
+        onDispose { reg.remove() }
+    }
     var showGuestLimitExpiredDialog by remember { mutableStateOf(false) }
     var showGiftStoreDialog by remember { mutableStateOf(false) }
     var showLuxuryStoreDialog by remember { mutableStateOf(false) }
@@ -7182,8 +7584,14 @@ fun AudioHangoutRoomDialog(
                     if (latest != null) {
                         val now = System.currentTimeMillis()
                         if (now - latest.timestamp < 15000L && latest.id.isNotBlank() && latest.id != lastPlayedGiftEventId && latest.id != activeGiftEvent?.id) {
-                            val isPlayingVideoGift = activeGiftEvent?.animationType.equals("video_mp4", ignoreCase = true)
-                            if (!isPlayingVideoGift || latest.senderId == currentUser.uid) {
+                            val isPlayingVideoGift = activeGiftEvent?.let {
+                                it.animationType.equals("video_mp4", ignoreCase = true) ||
+                                    it.giftId.endsWith("_mp4", ignoreCase = true) ||
+                                    it.giftId.startsWith("hindi_romantic_", ignoreCase = true) ||
+                                    it.giftId.startsWith("proposal_ring_", ignoreCase = true) ||
+                                    VIDEO_GIFT_CATALOG.any { g -> g.id == it.giftId }
+                            } ?: false
+                            if (!isPlayingVideoGift) {
                                 lastPlayedGiftEventId = latest.id
                                 activeGiftEvent = latest
                             }
@@ -7333,21 +7741,47 @@ fun AudioHangoutRoomDialog(
             }
     }
 
-    fun startPkBattleWithOpponent(opponentUid: String, opponentName: String, opponentPhoto: String) {
+    fun startPkBattleWithOpponent(
+        opponentUid: String,
+        opponentName: String,
+        opponentPhoto: String,
+        participantsList: List<Triple<String, String, String>> = emptyList()
+    ) {
         val now = System.currentTimeMillis()
-        val curHostId = room.hostUid.ifBlank { room.hostId }
-        val curHostName = room.hostName.ifBlank { "Host" }
-        val curHostPhoto = room.hostPhotoUrl
+        val firstPlayer = participantsList.firstOrNull()
+        val secondPlayer = participantsList.getOrNull(1)
+        val curHostId = firstPlayer?.first ?: room.hostUid.ifBlank { room.hostId }
+        val curHostName = firstPlayer?.second ?: room.hostName.ifBlank { "Host" }
+        val curHostPhoto = firstPlayer?.third ?: room.hostPhotoUrl
+        val oppUid = secondPlayer?.first ?: opponentUid
+        val oppName = secondPlayer?.second ?: opponentName
+        val oppPhoto = secondPlayer?.third ?: opponentPhoto
+
+        val finalParticipants = if (participantsList.size >= 2) {
+            participantsList.map { (uId, uName, uPhoto) ->
+                mapOf("uid" to uId, "name" to uName, "photo" to uPhoto, "score" to 0L)
+            }
+        } else {
+            listOf(
+                mapOf("uid" to curHostId, "name" to curHostName, "photo" to curHostPhoto, "score" to 0L),
+                mapOf("uid" to oppUid, "name" to oppName, "photo" to oppPhoto, "score" to 0L)
+            )
+        }
+        val initialScores = finalParticipants.associate { (it["uid"]?.toString() ?: "") to 0L }
+            .filterKeys { it.isNotBlank() }
+
         val updates = mapOf<String, Any>(
             "isPkActive" to true,
             "pkHost1Uid" to curHostId,
             "pkHost1Name" to curHostName,
             "pkHost1Photo" to curHostPhoto,
             "pkHost1Score" to 0L,
-            "pkHost2Uid" to opponentUid,
-            "pkHost2Name" to opponentName,
-            "pkHost2Photo" to opponentPhoto,
+            "pkHost2Uid" to oppUid,
+            "pkHost2Name" to oppName,
+            "pkHost2Photo" to oppPhoto,
             "pkHost2Score" to 0L,
+            "pkParticipants" to finalParticipants,
+            "pkParticipantScores" to initialScores,
             "pkStartTime" to now,
             "pkDurationSec" to 300,
             "pkStatus" to "active",
@@ -7487,8 +7921,10 @@ fun AudioHangoutRoomDialog(
                 cost = 0L,
                 timestamp = System.currentTimeMillis()
             )
-            // 1. Play on local screen
-            activeGiftEvent = entranceEvent
+            // 1. Play on local screen only if no video gift is currently playing
+            if (activeGiftEvent == null) {
+                activeGiftEvent = entranceEvent
+            }
             // 2. Broadcast to room so all active participants see and hear the VIP entrance
             db.collection("rooms").document(room.id)
                 .collection("gift_events").document(entranceEvent.id)
@@ -8449,6 +8885,19 @@ fun AudioHangoutRoomDialog(
             )
         }
 
+        val giftTargetRegistry = remember { GiftTargetRegistry() }
+        SideEffect {
+            giftTargetRegistry.isPkActive = room.isPkActive
+            giftTargetRegistry.pkParticipantScores.clear()
+            giftTargetRegistry.pkParticipantScores.putAll(room.pkParticipantScores)
+            if (room.pkHost1Uid.isNotBlank() && (giftTargetRegistry.pkParticipantScores[room.pkHost1Uid] ?: 0L) < room.pkHost1Score) {
+                giftTargetRegistry.pkParticipantScores[room.pkHost1Uid] = room.pkHost1Score
+            }
+            if (room.pkHost2Uid.isNotBlank() && (giftTargetRegistry.pkParticipantScores[room.pkHost2Uid] ?: 0L) < room.pkHost2Score) {
+                giftTargetRegistry.pkParticipantScores[room.pkHost2Uid] = room.pkHost2Score
+            }
+        }
+        CompositionLocalProvider(LocalGiftTargetRegistry provides giftTargetRegistry) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -9653,6 +10102,28 @@ fun AudioHangoutRoomDialog(
                                                         fontWeight = FontWeight.Bold,
                                                         fontSize = 13.sp
                                                     )
+                                                    if (room.isFamilyRoom) {
+                                                        FamilyRankChatBadge(
+                                                            personalXp = familyMemberXpMap[comment.userId] ?: 0L
+                                                        )
+                                                    }
+                                                    val fanLvl = roomFanLevelsMap[comment.userId]
+                                                        ?: if (comment.userId == currentUser.uid) userRoomStayLevel else 1
+                                                    if (fanLvl >= 1) {
+                                                        Surface(
+                                                            color = Color(0xFFEC4899).copy(alpha = 0.22f),
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            border = BorderStroke(0.7.dp, Color(0xFFF472B6))
+                                                        ) {
+                                                            Text(
+                                                                text = "🌟 Fan Lv.$fanLvl",
+                                                                color = Color(0xFFFBCFE8),
+                                                                fontSize = 8.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
                                                     if (isCommenterHost) {
                                                         Box(
                                                             modifier = Modifier
@@ -9753,29 +10224,52 @@ fun AudioHangoutRoomDialog(
                                                     }
                                                 }
 
-                                                // Line 3: Chat Message Bubble ONLY (NO badges below this!)
-                                                if (vipChatFrameItem != null) {
-                                                    VipStyledChatBubble(
-                                                        messageText = comment.message,
-                                                        avatarUrl = comment.userPhoto.ifEmpty { commenterProfile?.photo ?: "" },
-                                                        userName = comment.userName,
-                                                        isMe = comment.userId == currentUser.uid,
-                                                        chatFrameId = commentFrameId,
-                                                        vipLevel = commentVipLevel,
-                                                        isFounder = isCommentFounder && (commentVipLevel == 0 && commentFrameId.isBlank())
-                                                    )
-                                                } else {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(10.dp))
-                                                            .background(Color.Black.copy(alpha = 0.55f))
-                                                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = comment.message,
-                                                            color = Color.White,
-                                                            fontSize = 13.sp
+                                                // Line 3: Chat Message Bubble + Gift Thumbnail when gift is sent
+                                                val commentGiftThumbRes = remember(comment.giftId, comment.isGiftComment) {
+                                                    if (comment.giftId.isNotBlank()) {
+                                                        ROOM_GIFT_CATALOG.find { it.id.equals(comment.giftId, ignoreCase = true) }?.drawableResId
+                                                            ?: VIDEO_GIFT_CATALOG.find { it.id.equals(comment.giftId, ignoreCase = true) || it.id.equals("${comment.giftId}_mp4", ignoreCase = true) }?.thumbnailResId
+                                                            ?: 0
+                                                    } else 0
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (commentGiftThumbRes != 0) {
+                                                        Image(
+                                                            painter = painterResource(id = commentGiftThumbRes),
+                                                            contentDescription = comment.giftName.ifBlank { "Gift" },
+                                                            modifier = Modifier
+                                                                .size(24.dp)
+                                                                .clip(RoundedCornerShape(6.dp))
+                                                                .border(0.8.dp, BrandGold.copy(alpha = 0.7f), RoundedCornerShape(6.dp)),
+                                                            contentScale = ContentScale.Crop
                                                         )
+                                                    }
+                                                    if (vipChatFrameItem != null) {
+                                                        VipStyledChatBubble(
+                                                            messageText = comment.message,
+                                                            avatarUrl = comment.userPhoto.ifEmpty { commenterProfile?.photo ?: "" },
+                                                            userName = comment.userName,
+                                                            isMe = comment.userId == currentUser.uid,
+                                                            chatFrameId = commentFrameId,
+                                                            vipLevel = commentVipLevel,
+                                                            isFounder = isCommentFounder && (commentVipLevel == 0 && commentFrameId.isBlank())
+                                                        )
+                                                    } else {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(10.dp))
+                                                                .background(Color.Black.copy(alpha = 0.55f))
+                                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = comment.message,
+                                                                color = Color.White,
+                                                                fontSize = 13.sp
+                                                            )
+                                                        }
                                                     }
                                                 }
 
@@ -10236,6 +10730,20 @@ fun AudioHangoutRoomDialog(
                                     }
                                 )
 
+                                if (room.isFamilyRoom) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF4C1D95).copy(alpha = 0.92f))
+                                            .border(1.2.dp, Color(0xFFF59E0B), CircleShape)
+                                            .clickable { showFamilyLevelDialog = true },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("🏆", fontSize = 18.sp)
+                                    }
+                                }
+
                                 // 1. LUXURY STORE / BAG BUTTON
                                 Box(
                                     modifier = Modifier
@@ -10350,17 +10858,25 @@ fun AudioHangoutRoomDialog(
         // 0. Multi-Player PK Battle Participant Selector & Control Dialog (2, 4, 5 Players • Zero Dummy Profiles)
         if (showPkSetupDialog) {
             var selectedModeCount by remember { mutableIntStateOf(2) } // 2, 4, or 5 players
-            val realRoomCandidates = remember(activeMembers, micSeats, currentUser.uid) {
+            val realRoomCandidates = remember(activeMembers, micSeats, room.hostUid, currentUser.uid) {
                 val map = linkedMapOf<String, Pair<String, String>>()
+                if (room.hostUid.isNotBlank() && !room.hostUid.startsWith("dummy_", true)) {
+                    map[room.hostUid] = "${room.hostName.ifBlank { "Host" }} (Host)" to room.hostPhotoUrl
+                }
+                if (currentUser.uid.isNotBlank() && !map.containsKey(currentUser.uid)) {
+                    map[currentUser.uid] = "${currentUser.name.ifBlank { "You" }} (You)" to currentUser.photo
+                }
                 micSeats.forEach { s ->
-                    if (s.uid.isNotBlank() && s.uid != currentUser.uid &&
+                    if (s.uid.isNotBlank() &&
                         !s.uid.startsWith("guest_", true) && !s.uid.startsWith("companion_", true) && !s.uid.startsWith("dummy_", true)
                     ) {
-                        map[s.uid] = s.name.ifBlank { "Member" } to s.photo
+                        if (!map.containsKey(s.uid)) {
+                            map[s.uid] = s.name.ifBlank { "Member" } to s.photo
+                        }
                     }
                 }
                 activeMembers.forEach { m ->
-                    if (m.uid.isNotBlank() && m.uid != currentUser.uid &&
+                    if (m.uid.isNotBlank() &&
                         !m.uid.startsWith("guest_", true) && !m.uid.startsWith("companion_", true) && !m.uid.startsWith("dummy_", true)
                     ) {
                         if (!map.containsKey(m.uid)) {
@@ -10459,9 +10975,9 @@ fun AudioHangoutRoomDialog(
                             }
                         }
 
-                        val neededChallengers = (selectedModeCount - 1).coerceAtLeast(1)
+                        val neededChallengers = selectedModeCount.coerceAtLeast(2)
                         Text(
-                            text = "Select Real Room Members (${selectedParticipantIds.size}/$neededChallengers selected):",
+                            text = "Select PK Participants (${selectedParticipantIds.size}/$neededChallengers selected):",
                             color = Color(0xFF38BDF8),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
@@ -10551,21 +11067,22 @@ fun AudioHangoutRoomDialog(
                             onClick = {
                                 val chosen = realRoomCandidates.filter { selectedParticipantIds.contains(it.first) }
                                     .ifEmpty { realRoomCandidates.take(neededChallengers) }
-                                if (chosen.isEmpty()) {
-                                    Toast.makeText(context, "⚔️ Please select at least 1 real member in the room to start PK Battle!", Toast.LENGTH_SHORT).show()
+                                if (chosen.size < 2) {
+                                    Toast.makeText(context, "⚔️ Please select at least 2 participants to start PK Battle!", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val firstOpp = chosen.first()
-                                    val combinedRedNames = chosen.joinToString(" & ") { it.second }
+                                    val firstP = chosen[0]
+                                    val secondP = chosen[1]
                                     isPkMinimized = false
                                     startPkBattleWithOpponent(
-                                        opponentUid = firstOpp.first,
-                                        opponentName = if (chosen.size > 1) "$combinedRedNames (${selectedModeCount}P)" else firstOpp.second,
-                                        opponentPhoto = firstOpp.third
+                                        opponentUid = secondP.first,
+                                        opponentName = secondP.second,
+                                        opponentPhoto = secondP.third,
+                                        participantsList = chosen
                                     )
                                     showPkSetupDialog = false
                                 }
                             },
-                            enabled = realRoomCandidates.isNotEmpty(),
+                            enabled = realRoomCandidates.size >= 2,
                             colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
                             shape = RoundedCornerShape(50),
                             modifier = Modifier.fillMaxWidth().height(42.dp)
@@ -10961,6 +11478,15 @@ fun AudioHangoutRoomDialog(
             )
         }
 
+        if (showFamilyLevelDialog) {
+            FamilyLevelCenterDialog(
+                room = room,
+                currentUser = currentUser,
+                db = db,
+                onDismiss = { showFamilyLevelDialog = false }
+            )
+        }
+
         // 4-WP1. Synced YouTube Watch Party Picker Dialog (Host/Admin)
         if (showYouTubePickerDialog) {
             YouTubeVideoPickerDialog(
@@ -11014,7 +11540,13 @@ fun AudioHangoutRoomDialog(
                 ),
                 onPickRoomPhoto = { roomIconPickerLauncher.launch("image/*") },
                 onOpenRoomBonus = { showRoomTaskDialog = true },
-                onOpenRoomGames = { showInRoomGameLauncher = true },
+                onOpenRoomGames = {
+                    if (isUserHost || isUserAdmin || isOfficialAuthority) {
+                        showInRoomGameLauncher = true
+                    } else {
+                        Toast.makeText(context, "Only Host or Admin can start Room Games!", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onRoomUpdated = { updatedRoom -> room = updatedRoom }
             )
         }
@@ -12010,11 +12542,20 @@ fun AudioHangoutRoomDialog(
                                     )
                             }
                             if (room.isPkActive) {
-                                val supportedTeam = selectedPkTeamForBoost
+                                val supportedTeam = when {
+                                    recipientUid == room.pkHost2Uid && room.pkHost2Uid.isNotBlank() -> "red"
+                                    recipientUid == room.pkHost1Uid && room.pkHost1Uid.isNotBlank() -> "blue"
+                                    else -> selectedPkTeamForBoost
+                                }
                                 val scoreField = if (supportedTeam == "red") "pkHost2Score" else "pkHost1Score"
-                                db.collection("rooms").document(room.id).update(
-                                    scoreField, FieldValue.increment(giftItem.cost)
-                                ).addOnFailureListener { error -> Log.e("AudioHangoutRoom", "Failed to update PK gift score.", error) }
+                                val pkScoreUpdates = mutableMapOf<String, Any>(
+                                    scoreField to FieldValue.increment(giftItem.cost)
+                                )
+                                if (recipientUid.isNotBlank()) {
+                                    pkScoreUpdates["pkParticipantScores.$recipientUid"] = FieldValue.increment(giftItem.cost)
+                                }
+                                db.collection("rooms").document(room.id).update(pkScoreUpdates)
+                                    .addOnFailureListener { error -> Log.e("AudioHangoutRoom", "Failed to update PK gift score.", error) }
                                 db.collection("rooms").document(room.id)
                                     .collection("pk_supporters").document("${supportedTeam}_${currentUser.uid}")
                                     .set(
@@ -12096,10 +12637,27 @@ fun AudioHangoutRoomDialog(
                                     )
                             }
                             if (room.isPkActive) {
-                                val scoreField = if (selectedPkTeamForBoost == "red") "pkHost2Score" else "pkHost1Score"
-                                db.collection("rooms").document(room.id).update(
-                                    scoreField, FieldValue.increment(totalCost)
-                                ).addOnFailureListener { error -> Log.e("AudioHangoutRoom", "Failed to update PK gift score.", error) }
+                                val perRecipientCost = giftItem.cost * quantity
+                                val pkScoreUpdates = mutableMapOf<String, Any>()
+                                var blueDelta = 0L
+                                var redDelta = 0L
+                                effectiveRecipients.forEach { rUid ->
+                                    if (rUid.isNotBlank()) {
+                                        pkScoreUpdates["pkParticipantScores.$rUid"] = FieldValue.increment(perRecipientCost)
+                                        when {
+                                            rUid == room.pkHost2Uid && room.pkHost2Uid.isNotBlank() -> redDelta += perRecipientCost
+                                            rUid == room.pkHost1Uid && room.pkHost1Uid.isNotBlank() -> blueDelta += perRecipientCost
+                                            selectedPkTeamForBoost == "red" -> redDelta += perRecipientCost
+                                            else -> blueDelta += perRecipientCost
+                                        }
+                                    }
+                                }
+                                if (blueDelta > 0L) pkScoreUpdates["pkHost1Score"] = FieldValue.increment(blueDelta)
+                                if (redDelta > 0L) pkScoreUpdates["pkHost2Score"] = FieldValue.increment(redDelta)
+                                if (pkScoreUpdates.isNotEmpty()) {
+                                    db.collection("rooms").document(room.id).update(pkScoreUpdates)
+                                        .addOnFailureListener { error -> Log.e("AudioHangoutRoom", "Failed to update PK gift score.", error) }
+                                }
                             }
                             showGiftStoreDialog = false
                         }.addOnFailureListener { error ->
@@ -12379,6 +12937,7 @@ fun AudioHangoutRoomDialog(
                 onDismiss = { showInRoomInboxDialog = false }
             )
         }
+    }
     }
 }
 
@@ -14543,9 +15102,19 @@ fun MicSeatView(
             if (shouldShowFrame) 54.dp else 44.dp
         }
 
+        val giftTargetRegistry = LocalGiftTargetRegistry.current
         Box(
             modifier = Modifier
                 .size(seatBoxSize)
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInRoot()
+                    val size = coords.size
+                    giftTargetRegistry?.register(
+                        seatIndex = seat.seatIndex,
+                        uid = seat.uid,
+                        centerInRoot = Offset(pos.x + size.width / 2f, pos.y + size.height / 2f)
+                    )
+                }
                 .then(if (seat.uid.isNotEmpty() && onProfileClick != null) Modifier.clickable { onProfileClick() } else Modifier),
             contentAlignment = Alignment.Center
         ) {
@@ -14753,6 +15322,17 @@ fun MicSeatView(
                 textAlign = TextAlign.Center,
                 maxLines = 1
             )
+            if (giftTargetRegistry?.isPkActive == true) {
+                val pkDiamonds = giftTargetRegistry.pkParticipantScores[seat.uid] ?: 0L
+                Text(
+                    text = "💎 ${"%,d".format(pkDiamonds)}",
+                    color = BrandGold,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+            }
             val officialRoleBadge = seatOccupantProfile?.getOfficialRoleBadgeRes()
             if (officialRoleBadge != null) {
                 Image(

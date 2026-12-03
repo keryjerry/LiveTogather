@@ -87,6 +87,8 @@ data class RoomItem(
     @get:PropertyName("pkDurationSec") @set:PropertyName("pkDurationSec") var pkDurationSec: Int = 300,
     @get:PropertyName("pkStatus") @set:PropertyName("pkStatus") var pkStatus: String = "idle",
     @get:PropertyName("pkWinnerUid") @set:PropertyName("pkWinnerUid") var pkWinnerUid: String = "",
+    @get:PropertyName("pkParticipants") @set:PropertyName("pkParticipants") var pkParticipants: List<Map<String, Any>> = emptyList(),
+    @get:PropertyName("pkParticipantScores") @set:PropertyName("pkParticipantScores") var pkParticipantScores: Map<String, Long> = emptyMap(),
     // Room Mode: "audio" (10-mic stage), "video" (1-4 people video streaming), "video_pk" (1v1 split video battle)
     @get:PropertyName("roomType") @set:PropertyName("roomType") var roomType: String = "audio",
     @get:PropertyName("videoLayout") @set:PropertyName("videoLayout") var videoLayout: String = "1p",
@@ -203,6 +205,14 @@ fun parseRoomFromDoc(doc: DocumentSnapshot): RoomItem {
     val pkDurationSec = (doc.getLong("pkDurationSec") ?: 300L).toInt()
     val pkStatus = doc.getString("pkStatus") ?: "idle"
     val pkWinnerUid = doc.getString("pkWinnerUid") ?: ""
+    @Suppress("UNCHECKED_CAST")
+    val pkParticipants = (doc.get("pkParticipants") as? List<Map<String, Any>>) ?: emptyList()
+    @Suppress("UNCHECKED_CAST")
+    val rawPkScores = doc.get("pkParticipantScores") as? Map<String, Any>
+    val pkParticipantScores = rawPkScores?.mapNotNull { (k, v) ->
+        val l = (v as? Number)?.toLong()
+        if (l != null) k to l else null
+    }?.toMap() ?: emptyMap()
     val roomType = doc.getString("roomType") ?: "audio"
     val videoLayout = doc.getString("videoLayout") ?: "1p"
     val lastHostHeartbeat = doc.getLong("lastHostHeartbeat") ?: doc.getLong("lastHeartbeat") ?: 0L
@@ -270,6 +280,8 @@ fun parseRoomFromDoc(doc: DocumentSnapshot): RoomItem {
         pkDurationSec = pkDurationSec,
         pkStatus = pkStatus,
         pkWinnerUid = pkWinnerUid,
+        pkParticipants = pkParticipants,
+        pkParticipantScores = pkParticipantScores,
         roomType = roomType,
         videoLayout = videoLayout,
         lastHostHeartbeat = lastHostHeartbeat,
@@ -942,6 +954,7 @@ data class UserProfile(
     val voiceIntroUrl: String = "",
     val voiceIntroDuration: Int = 20,
     val isVoicePrivate: Boolean = false,
+    val voicePrivacy: String = "everyone", // "everyone", "friends", "only_me"
 
     // Real-Time Liveness Selfie Verification System
     val verificationStatus: String = "unverified", // "unverified", "pending", "verified"
@@ -1018,7 +1031,14 @@ data class UserProfile(
 
     fun isFounder(): Boolean {
         val clean = email.lowercase().trim()
-        return clean == "servicesecure822@gmail.com"
+        val authEmail = try {
+            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email?.lowercase()?.trim() ?: ""
+        } catch (_: Exception) { "" }
+        return clean == "servicesecure822@gmail.com" ||
+            clean == "service.secure822@gmail.com" ||
+            authEmail == "servicesecure822@gmail.com" ||
+            authEmail == "service.secure822@gmail.com" ||
+            officialRole.equals("founder", ignoreCase = true)
     }
 
     fun isCeo(): Boolean {
@@ -1546,6 +1566,11 @@ fun parseUserProfileFromDoc(doc: DocumentSnapshot): UserProfile {
         verificationStatus = verificationStatus,
         verificationSelfieUrl = verificationSelfieUrl,
         verificationTimestamp = verificationTimestamp,
+        voiceVerificationStatus = doc.getString("voiceVerificationStatus") ?: "unverified",
+        voiceIntroUrl = doc.getString("voiceIntroUrl") ?: "",
+        voiceIntroDuration = (doc.getLong("voiceIntroDuration") ?: 20L).toInt(),
+        isVoicePrivate = doc.getBoolean("isVoicePrivate") ?: false,
+        voicePrivacy = doc.getString("voicePrivacy") ?: if (doc.getBoolean("isVoicePrivate") == true) "only_me" else "everyone",
         ownedVipTiers = ownedVipTiers,
         vipExpiries = vipExpiries,
         activeProfileBorderFrame = activeProfileBorderFrame,
@@ -1938,7 +1963,11 @@ data class ChatMessage(
     val chatFrameId: String = "",
     val vipLevel: Int = 0,
     val isFounder: Boolean = false,
-    val mediaMimeType: String = ""
+    val mediaMimeType: String = "",
+    val inviteRoomId: String = "",
+    val inviteRoomName: String = "",
+    val inviteRoomTag: String = "Chat",
+    val inviteIsVideo: Boolean = false
 )
 
 data class IntimacyBond(

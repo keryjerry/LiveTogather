@@ -236,6 +236,7 @@ fun Advanced1v1ChatScreen(
     var spamCooldownUntil by remember { mutableStateOf(0L) }
     var selectedUnlockGift by remember { mutableStateOf<StoreItem?>(null) }
     var isSubmittingUnlockGift by remember { mutableStateOf(false) }
+    var showIntimacyCenterDialog by remember { mutableStateOf(false) }
 
     // Default strict FLAG_SECURE screenshot blocking with mutual consent toggle
     val currentActivity = context as? Activity
@@ -430,7 +431,10 @@ fun Advanced1v1ChatScreen(
     }
 
     val isChatUnlocked = (matchItem?.isUnlocked == true) || chatMessages.any { it.type == "unlock_gift" }
-    val currentIntimacyLevel = matchItem?.intimacyLevel ?: 1
+    val currentIntimacyLevel = maxOf(
+        matchItem?.intimacyLevel ?: 1,
+        IntimacyXpEngine.calculateLevelFromXp(matchItem?.intimacyXp ?: 0L)
+    )
     val currentStreak = matchItem?.chatStreakDays ?: 1
     val canSendMedia = matchItem?.mediaSharingAllowed?.get(currentUserId) == true
     val isHeartUnlocked = currentStreak >= 2 || (matchItem?.intimacyXp ?: 0L) >= 100L
@@ -766,7 +770,7 @@ fun Advanced1v1ChatScreen(
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = currentTargetRoom.title.ifBlank { currentTargetRoom.roomName.ifBlank { "Live Room" } },
+                                        text = currentTargetRoom.title.ifBlank { currentTargetRoom.roomName.ifBlank { "${livePartner.name} chatting in the voice party now." } },
                                         color = Color(0xFF151726),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.5.sp,
@@ -775,11 +779,12 @@ fun Advanced1v1ChatScreen(
                                     )
                                 }
                                 Text(
-                                    text = "ID: $publicRoomId • ${maxOf(1, currentTargetRoom.activeUserCount)} in room",
+                                    text = "${livePartner.name} chatting in the voice party now • ID: $publicRoomId",
                                     color = Color(0xFF6D28D9),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1100,6 +1105,37 @@ fun Advanced1v1ChatScreen(
                                     }
                                 }
                             }
+                        }
+
+                        "room_invite" -> {
+                            val targetRId = msg.inviteRoomId.ifBlank { msg.text.substringAfter("ID:", "").trim() }
+                            val inviteTimeStr = remember(msg.timestamp) {
+                                SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(msg.timestamp))
+                            }
+                            RoomInvitationChatCard(
+                                roomName = msg.inviteRoomName.ifBlank { msg.text.ifBlank { "Voice Hangout Room" } },
+                                roomTag = msg.inviteRoomTag.ifBlank { "Chat" },
+                                roomId = targetRId,
+                                isMe = isMe,
+                                timeStr = inviteTimeStr,
+                                onJoinClick = {
+                                    if (targetRId.isNotBlank()) {
+                                        db.collection("rooms").document(targetRId).get()
+                                            .addOnSuccessListener { snap ->
+                                                val parsed = if (snap.exists()) parseRoomFromDoc(snap) else null
+                                                if (parsed != null) {
+                                                    onDismiss()
+                                                    onJumpToRoom(parsed)
+                                                } else {
+                                                    Toast.makeText(context, "Room is currently offline.", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            .addOnFailureListener {
+                                                Toast.makeText(context, "Unable to join room.", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                }
+                            )
                         }
 
                         "proposal" -> {
@@ -1431,8 +1467,6 @@ fun Advanced1v1ChatScreen(
                         val isNewDay = lastDate != todayStr
 
                         val newStreak = if (isNewDay) (matchItem?.chatStreakDays ?: 0) + 1 else (matchItem?.chatStreakDays ?: 1)
-                        val newXp = (matchItem?.intimacyXp ?: 0L) + (if (isNewDay) 50L else 5L)
-                        val newLevel = (1 + (newXp / 100).toInt()).coerceAtLeast(1)
 
                         val newMsg = ChatMessage(
                             senderId = currentUserId,
@@ -1450,12 +1484,16 @@ fun Advanced1v1ChatScreen(
                                 "users" to listOf(currentUserId, partner.uid),
                                 "lastMessage" to rawText,
                                 "chatStreakDays" to newStreak,
-                                "intimacyXp" to newXp,
-                                "intimacyLevel" to newLevel,
                                 "lastChatDate" to todayStr,
                                 "timestamp" to System.currentTimeMillis()
                             ),
                             SetOptions.merge()
+                        )
+                        IntimacyXpEngine.recordDailyMessageProgress(
+                            db = db,
+                            matchId = matchId,
+                            uid = currentUserId,
+                            currentXp = matchItem?.intimacyXp ?: 0L
                         )
                     }
                 }
@@ -1579,10 +1617,12 @@ fun Advanced1v1ChatScreen(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // 1. Attachment Icon (Conditional Trust Media Sharing)
+                        // 1. Attachment Icon (Intimacy Lv.2+ & Conditional Trust Media Sharing)
                         IconButton(
                             onClick = {
-                                if (canSendMedia) {
+                                if (!IntimacyXpEngine.isImageUnlocked(currentIntimacyLevel)) {
+                                    Toast.makeText(context, "🔒 Reach Intimacy Lv.2 to unlock Image Messages!", Toast.LENGTH_SHORT).show()
+                                } else if (canSendMedia) {
                                     mediaPickerLauncher.launch("image/*")
                                 } else {
                                     showMediaTrustDialog = true
@@ -1647,9 +1687,13 @@ fun Advanced1v1ChatScreen(
 
                         Spacer(modifier = Modifier.width(6.dp))
 
-                        // 3. Mic Button for Real-Time Voice Recording
+                        // 3. Mic Button for Real-Time Voice Recording (Intimacy Lv.3+ Privilege)
                         IconButton(
                             onClick = {
+                                if (!IntimacyXpEngine.isVoiceMessageUnlocked(currentIntimacyLevel)) {
+                                    Toast.makeText(context, "🔒 Reach Intimacy Lv.3 to unlock Voice Messages!", Toast.LENGTH_SHORT).show()
+                                    return@IconButton
+                                }
                                 val hasAudioPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                                 if (hasAudioPerm) {
                                     val started = ChatMediaEngine.startVoiceRecording(context)
@@ -1761,6 +1805,27 @@ fun Advanced1v1ChatScreen(
                     TextButton(onClick = { showReportConfirmDialog = false }) {
                         Text("Cancel", color = Color.Gray)
                     }
+                }
+            )
+        }
+
+        FloatingIntimacyHeartBadge(
+            intimacyLevel = currentIntimacyLevel,
+            onClick = { showIntimacyCenterDialog = true },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 10.dp)
+        )
+
+        if (showIntimacyCenterDialog) {
+            IntimacyCenterDialog(
+                matchId = matchId,
+                currentUser = liveCurrentUser,
+                partner = livePartner,
+                db = db,
+                onDismiss = { showIntimacyCenterDialog = false },
+                onInviteRelationship = { _ ->
+                    showProposalDialog = true
                 }
             )
         }

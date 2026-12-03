@@ -5509,6 +5509,7 @@ fun FamilyRoomMembersInviteDialog(
     var searchQuery by remember { mutableStateOf("") }
     var familyMembers by remember(room.familyMemberIds) { mutableStateOf(room.familyMemberIds) }
     var isFamilyEnabled by remember(room.isFamilyRoom) { mutableStateOf(room.isFamilyRoom) }
+    var showFamilyLevelCenter by remember { mutableStateOf(false) }
     val canUnlockFamily = WatchPartyCinemaEngine.canUnlockFamilyRoom(currentUser, currentRoomLevel)
 
     // Combine active room members + all known user profiles for easy 1-tap invitation
@@ -5634,6 +5635,21 @@ fun FamilyRoomMembersInviteDialog(
                             )
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = { showFamilyLevelCenter = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4C1D95)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(38.dp)
+                ) {
+                    Text(
+                        text = "🏆 Family Level, Medals & Leaderboard",
+                        color = Color(0xFFFDE68A),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -5777,5 +5793,14 @@ fun FamilyRoomMembersInviteDialog(
                 }
             }
         }
+    }
+
+    if (showFamilyLevelCenter) {
+        FamilyLevelCenterDialog(
+            room = room,
+            currentUser = currentUser,
+            db = db,
+            onDismiss = { showFamilyLevelCenter = false }
+        )
     }
 }
