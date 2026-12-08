@@ -113,73 +113,100 @@ fun RoomMicroGiftsSection(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // ROW 1: TARGET MIC SELECTOR ("All Mics" vs Specific Seated Users)
-        TargetMicSelectorRow(
-            occupiedSeats = occupiedSeats,
-            selectedTargetIndex = selectedTargetSeatIndex,
-            onSelectTarget = { seatIndex, name ->
-                selectedTargetSeatIndex = seatIndex
-                selectedTargetName = name
-            }
-        )
-
-        // ROW 2: CATEGORY FILTER CHIPS
+        // ROW 1: COMPACT SUB-CATEGORY PILLS (Exact Screenshot Style)
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val categories = listOf(
-                "hindi_romantic" to "❤️ हिंदी रोमांटिक",
-                "all" to "🔥 All",
-                "intimacy" to "💍 Proposal Ring",
-                "romantic" to "🌹 Romance",
-                "sweet" to "🍫 Sweets",
-                "party" to "💥 Bombs & Party",
-                "vip" to "👑 VIP & Royal"
+                "hindi_romantic" to "हिंदी रोमांटिक",
+                "all" to "All",
+                "intimacy" to "Proposal Ring",
+                "romantic" to "Romance",
+                "sweet" to "Sweets",
+                "party" to "Party",
+                "vip" to "VIP"
             )
             items(categories) { (catId, label) ->
                 val isSelected = selectedCategory == catId
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (isSelected) BrandGold else Color.White.copy(alpha = 0.08f))
-                        .border(
-                            1.dp,
-                            if (isSelected) BrandGold else Color.White.copy(alpha = 0.15f),
-                            RoundedCornerShape(16.dp)
-                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isSelected) Color(0xFF2B2738) else Color.Transparent)
                         .clickable { selectedCategory = catId }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 11.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = label,
-                        color = if (isSelected) BrandDark else Color.White,
+                        color = if (isSelected) Color.White else Color(0xFF94A3B8),
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
             }
         }
 
-        // ROW 3: COMPACT 4-COLUMN 3D GIFTS GRID
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            contentPadding = PaddingValues(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        // ROW 3: 2x4 PAGED HORIZONTAL LEFT-RIGHT SWIPEABLE 3D GIFTS GRID (Exact Screenshot Structure)
+        val giftPages = remember(filteredGifts) { filteredGifts.chunked(8) }
+        val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { giftPages.size.coerceAtLeast(1) })
+        LaunchedEffect(selectedCategory) {
+            if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
+        }
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        ) {
-            items(filteredGifts) { gift ->
-                val isSelected = selectedGift.id == gift.id
-                Compact3DGiftCard(
-                    gift = gift,
-                    isSelected = isSelected,
-                    onClick = { selectedGift = gift }
-                )
+        ) { pageIdx ->
+            val pageGifts = giftPages.getOrNull(pageIdx).orEmpty()
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (rowIdx in 0 until 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (colIdx in 0 until 4) {
+                            val itemIdx = rowIdx * 4 + colIdx
+                            val gift = pageGifts.getOrNull(itemIdx)
+                            if (gift != null) {
+                                val isSelected = selectedGift.id == gift.id
+                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    Compact3DGiftCard(
+                                        gift = gift,
+                                        isSelected = isSelected,
+                                        onClick = { selectedGift = gift }
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (giftPages.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(giftPages.size) { idx ->
+                    val active = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .width(if (active) 16.dp else 6.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.25f))
+                    )
+                }
             }
         }
 
@@ -567,14 +594,12 @@ private fun Compact3DGiftCard(
     val isVideo = gift.animationType == "video_mp4"
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .height(112.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isSelected) Color(0xFF332048) else Color(0xFF1E1529))
-            .border(
-                width = if (isSelected) 2.dp else 0.8.dp,
-                color = if (isSelected) BrandGold else Color.White.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(12.dp)
+            .fillMaxSize()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) Color(0xFF211833) else Color.Transparent)
+            .then(
+                if (isSelected) Modifier.border(1.2.dp, Color(0xFFA855F7), RoundedCornerShape(10.dp))
+                else Modifier
             )
             .clickable { onClick() }
             .padding(4.dp),
@@ -584,17 +609,11 @@ private fun Compact3DGiftCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Classic Video Thumbnail or 3D Cutout Image
+            // Clean Floating Thumbnail (No box clutter)
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(if (isVideo) RoundedCornerShape(10.dp) else CircleShape)
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .border(
-                        0.8.dp,
-                        if (isSelected) BrandGold else Color.White.copy(alpha = 0.15f),
-                        if (isVideo) RoundedCornerShape(10.dp) else CircleShape
-                    ),
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -603,54 +622,25 @@ private fun Compact3DGiftCard(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = if (isVideo) ContentScale.Crop else ContentScale.Fit
                 )
-                if (isVideo) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(2.dp)
-                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 3.dp, vertical = 1.dp)
-                    ) {
-                        Text("▶ HD", fontSize = 7.sp, color = BrandGold, fontWeight = FontWeight.Bold)
-                    }
-                }
             }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = if (gift.hindiName.isNotBlank()) gift.hindiName else gift.name,
-                color = Color.White,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFF1F5F9),
+                fontSize = 9.5.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(1.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("💎", fontSize = 8.sp)
-                Spacer(modifier = Modifier.width(2.dp))
+                PurpleGemIcon(size = 9.dp)
+                Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = "${gift.cost}",
-                    color = BrandGold,
+                    color = if (isSelected) Color(0xFFC4B5FD) else Color(0xFFCBD5E1),
                     fontSize = 9.5.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
-
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(BrandGold),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "Selected",
-                    tint = BrandDark,
-                    modifier = Modifier.size(11.dp)
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -658,7 +648,7 @@ private fun Compact3DGiftCard(
 }
 
 // -------------------------------------------------------------------------
-// 5. BOTTOM QUANTITY & SEND ACTION BAR
+// 5. BOTTOM QUANTITY & SEND ACTION BAR (Exact Screenshot Structure)
 // -------------------------------------------------------------------------
 @Composable
 private fun BottomGiftActionBar(
@@ -675,95 +665,71 @@ private fun BottomGiftActionBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF1B1325))
-            .border(1.dp, BrandGold.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(top = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left Column: Recipient Selector Pill Button & Quantity Combo Chips
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Prominent Recipient Selector Pill Button
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF28193D),
-                border = BorderStroke(1.dp, BrandGold.copy(alpha = 0.7f)),
-                modifier = Modifier.clickable { onOpenRecipientGrid() }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🎯 To:", color = Color(0xFFA699BF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = selectedTargetName,
-                        color = Color(0xFFFFD700),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("▾", color = Color(0xFFFFD700), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Quantity Combo Chips (1x, 10x, 20x, 100x)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(1, 10, 20, 100).forEach { qty ->
-                    val isSelected = selectedQuantity == qty
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) BrandGold else Color.White.copy(alpha = 0.08f))
-                            .clickable { onSelectQuantity(qty) }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "${qty}x",
-                            color = if (isSelected) BrandDark else Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
+        // Left: Clean Recipient Selector Pill (Name ▾)
+        Row(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF201D2B))
+                .clickable { onOpenRecipientGrid() }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "🎯 $selectedTargetName",
+                color = Color.White,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("▾", color = Color(0xFF94A3B8), fontSize = 11.sp)
         }
 
-        // Send Button & Total Calculation
+        Spacer(modifier = Modifier.width(8.dp))
+
+        // Right: Combined Quantity Pill (1 ▾) + Gradient Purple-Pink Send Button
+        val qtyOptions = listOf(1, 10, 20, 100)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "Total: %,d 💎".format(totalCost),
-                    color = BrandGold,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                if (multiplier > 1) {
-                    Text(
-                        text = "($multiplier Mics)",
-                        color = Color.LightGray,
-                        fontSize = 9.sp
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Button(
-                onClick = onSend,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (canAfford) BrandCoral else Color(0xFF55382A)
-                ),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp))
+                    .background(Color(0xFF201D2B))
+                    .clickable {
+                        val nextIdx = (qtyOptions.indexOf(selectedQuantity) + 1) % qtyOptions.size
+                        onSelectQuantity(qtyOptions[nextIdx])
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (canAfford) "SEND 🎁" else "+ Recharge",
+                    text = "${selectedQuantity} ▾",
                     color = Color.White,
                     fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topEnd = 50.dp, bottomEnd = 50.dp))
+                    .background(
+                        if (canAfford) Brush.horizontalGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))
+                        else Brush.horizontalGradient(listOf(Color(0xFF4B5563), Color(0xFF374151)))
+                    )
+                    .clickable { onSend() }
+                    .padding(horizontal = 22.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (canAfford) "Send" else "Recharge",
+                    color = Color.White,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
             }

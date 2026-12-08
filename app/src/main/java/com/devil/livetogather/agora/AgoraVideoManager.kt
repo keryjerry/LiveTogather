@@ -317,6 +317,31 @@ object AgoraVideoManager {
         Log.d(TAG, "Agora client role updated to: $role")
     }
 
+    fun setVoiceMicRole(onMic: Boolean, muted: Boolean, keepVideoPublished: Boolean) {
+        val engine = rtcEngine ?: return
+        isMuted = muted
+        val shouldBroadcast = onMic || keepVideoPublished
+        val role = if (shouldBroadcast) Constants.CLIENT_ROLE_BROADCASTER else Constants.CLIENT_ROLE_AUDIENCE
+        engine.setClientRole(role)
+        val options = ChannelMediaOptions().apply {
+            channelProfile = Constants.CHANNEL_PROFILE_LIVE_BROADCASTING
+            clientRoleType = role
+            publishCameraTrack = keepVideoPublished && !isCameraOff
+            publishMicrophoneTrack = shouldBroadcast && !muted
+            autoSubscribeAudio = true
+            autoSubscribeVideo = true
+        }
+        engine.updateChannelMediaOptions(options)
+        if (shouldBroadcast) {
+            engine.enableAudio()
+            engine.enableLocalAudio(!muted)
+            engine.muteLocalAudioStream(muted)
+        } else {
+            engine.muteLocalAudioStream(true)
+        }
+        Log.d(TAG, "Agora voice mic role updated: onMic=$onMic, muted=$muted, keepVideo=$keepVideoPublished")
+    }
+
     fun setMuted(muted: Boolean) {
         isMuted = muted
         val engine = rtcEngine ?: return

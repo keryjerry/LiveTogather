@@ -51,7 +51,7 @@ import java.util.UUID
  */
 object WelcomeBonusManager {
 
-    const val WELCOME_BONUS_DIAMONDS = 50_000L // 50,000 Diamonds
+    const val WELCOME_BONUS_DIAMONDS = 15_000L // 15,000 Diamonds
     const val VIP_TRIAL_DURATION_MS = 3L * 24 * 60 * 60 * 1000L // Strictly 3 Days (72 Hours)
     const val VIP1_FRAME_ID = "vip_suite_frame_1"
     const val PREF_SHOW_WELCOME_DIALOG = "show_welcome_bonus_dialog"
@@ -304,10 +304,10 @@ object WelcomeBonusManager {
             val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(R.drawable.app_logo)
                 .setContentTitle("🎉 First-Time Welcome Gift Unlocked! 🎁")
-                .setContentText("50,000 Diamonds + VIP 1 Archangel Frame & Badge (3 Days Free) are now in your wallet!")
+                .setContentText("15,000 Diamonds + VIP 1 Archangel Frame & Badge (3 Days Free) are now in your wallet!")
                 .setStyle(
                     NotificationCompat.BigTextStyle()
-                        .bigText("Congratulations on signing up for the first time!\n\n💎 50,000 Diamonds added to your wallet (Permanent)\n👑 VIP 1 Noble Archangel Frame & Badge unlocked (3 Days)\n\nEnjoy LiveTogether to the fullest!")
+                        .bigText("Congratulations on signing up for the first time!\n\n💎 15,000 Diamonds added to your wallet (Permanent)\n👑 VIP 1 Noble Archangel Frame & Badge unlocked (3 Days)\n\nEnjoy LiveTogether to the fullest!")
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
@@ -399,13 +399,13 @@ fun WelcomeBonusCelebrationDialog(
                         Text(text = "💎", fontSize = 26.sp)
                         Column {
                             Text(
-                                text = "50,000 Diamonds",
+                                text = "15,000 Diamonds",
                                 color = brandCyan,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "50,000 डायमंड आपके वॉलेट में क्रेडिट हो गए हैं",
+                                text = "15,000 डायमंड आपके वॉलेट में क्रेडिट हो गए हैं",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )

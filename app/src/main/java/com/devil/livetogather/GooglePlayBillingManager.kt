@@ -565,6 +565,7 @@ object GooglePlayBillingManager : PurchasesUpdatedListener, BillingClientStateLi
                     mapOf(
                         "diamonds" to FieldValue.increment(diamondsToAdd),
                         "coins" to FieldValue.increment(diamondsToAdd),
+                        "totalRechargedDiamonds" to FieldValue.increment(diamondsToAdd),
                         "hasRecharged" to true,
                         "rechargeCount" to FieldValue.increment(1)
                     )

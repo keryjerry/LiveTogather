@@ -760,8 +760,12 @@ fun UserChatBadgesRow(
             }
         }
 
-        // 6. ⚔️ Crossed Swords Rank Badge (PK Level)
-        SilverSwordsRankBadge(rank = pkLevel)
+        // 6. ⚔️ Crossed Swords Rank Badge (Blinking Level 1-50 PK Battle Win Badge)
+        if (pkLevel > 1) {
+            PkBattleWinBadge(level = pkLevel.coerceIn(1, 50), compact = true)
+        } else {
+            SilverSwordsRankBadge(rank = pkLevel)
+        }
 
         // 7. 🌟 Level Badge Pill
         BlueLevelBadgePill(level = level)

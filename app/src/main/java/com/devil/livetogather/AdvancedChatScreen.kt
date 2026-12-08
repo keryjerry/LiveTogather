@@ -41,8 +41,13 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.draw.clip
@@ -80,7 +85,8 @@ fun Advanced1v1ChatScreen(
     db: FirebaseFirestore,
     onDismiss: () -> Unit,
     onUpdateCurrentUser: (UserProfile) -> Unit,
-    onJumpToRoom: (RoomItem) -> Unit = {}
+    onJumpToRoom: (RoomItem) -> Unit = {},
+    onOpenVipService: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -205,19 +211,44 @@ fun Advanced1v1ChatScreen(
         label = "blinkScale"
     )
 
-    // Guarantee that matches collection document exists with users array so it shows in inbox for both users
+    // Real-time Private Call Permission State
+    var callPermission by remember(matchId) { mutableStateOf<CallPermissionState?>(null) }
+    var showCallUnlockDialog by remember { mutableStateOf(false) }
+    var showCallPermissionDialog by remember { mutableStateOf(false) }
+    var activePrivateCallSession by remember { mutableStateOf<PrivateCallSession?>(null) }
+    DisposableEffect(matchId, currentUserId, partner.uid) {
+        if (currentUserId.isBlank() || partner.uid.isBlank()) return@DisposableEffect onDispose {}
+        val pairId = PrivateCallRepository.pairIdFor(currentUserId, partner.uid)
+        val reg = db.collection("call_permissions").document(pairId)
+            .addSnapshotListener { snap, _ ->
+                callPermission = PrivateCallRepository.parsePermission(snap)
+            }
+        onDispose { reg.remove() }
+    }
+
+    // Guarantee that matches collection document exists with users array AND clear my unread count when opening chat
     LaunchedEffect(matchId) {
         if (currentUserId.isNotBlank() && partner.uid.isNotBlank()) {
+            val matchRef = db.collection("matches").document(matchId)
             val ensureData = mapOf(
                 "matchId" to matchId,
                 "users" to listOf(currentUserId, partner.uid)
             )
-            db.collection("matches").document(matchId).set(ensureData, com.google.firebase.firestore.SetOptions.merge())
+            matchRef.set(ensureData, com.google.firebase.firestore.SetOptions.merge())
+                .addOnSuccessListener {
+                    matchRef.update("unreadCounts.$currentUserId", 0L)
+                }
         }
     }
 
     // Real-time Chat State
     val chatMessages = remember { mutableStateListOf<ChatMessage>() }
+    LaunchedEffect(matchId, chatMessages.size) {
+        if (currentUserId.isNotBlank() && chatMessages.isNotEmpty()) {
+            db.collection("matches").document(matchId)
+                .update("unreadCounts.$currentUserId", 0L)
+        }
+    }
     var matchItem by remember { mutableStateOf<MatchItem?>(null) }
     var chatInput by remember { mutableStateOf("") }
     val isBlocked = currentUser.blockedUserIds.contains(partner.uid)
@@ -330,8 +361,15 @@ fun Advanced1v1ChatScreen(
                             "matchId" to matchId,
                             "users" to listOf(currentUserId, partner.uid),
                             "lastMessage" to messageText,
+                            "lastSenderId" to currentUserId,
+                            "lastMessageTimestamp" to mediaMsg.timestamp,
                             "timestamp" to mediaMsg.timestamp
                         ), SetOptions.merge())
+                        batch.update(
+                            matchRef,
+                            "unreadCounts.${partner.uid}", com.google.firebase.firestore.FieldValue.increment(1L),
+                            "unreadCounts.$currentUserId", 0L
+                        )
                         batch.commit().await()
                         Toast.makeText(context, "Media sent! ✨", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
@@ -431,10 +469,7 @@ fun Advanced1v1ChatScreen(
     }
 
     val isChatUnlocked = (matchItem?.isUnlocked == true) || chatMessages.any { it.type == "unlock_gift" }
-    val currentIntimacyLevel = maxOf(
-        matchItem?.intimacyLevel ?: 1,
-        IntimacyXpEngine.calculateLevelFromXp(matchItem?.intimacyXp ?: 0L)
-    )
+    val currentIntimacyLevel = IntimacyXpEngine.calculateLevelFromXp(matchItem?.intimacyXp ?: 0L)
     val currentStreak = matchItem?.chatStreakDays ?: 1
     val canSendMedia = matchItem?.mediaSharingAllowed?.get(currentUserId) == true
     val isHeartUnlocked = currentStreak >= 2 || (matchItem?.intimacyXp ?: 0L) >= 100L
@@ -574,6 +609,31 @@ fun Advanced1v1ChatScreen(
                     }
                 }
 
+                // Premium Private Call Trigger (VIP / Level 30+ / Admin Whitelist + Mutual Consent)
+                val isCallUnlocked = liveCurrentUser.isEligibleForPrivateCall()
+                val permStatus = callPermission?.status ?: "none"
+                val hasIncomingCallReq = permStatus == "pending" && callPermission?.receiverUid == currentUserId
+                PremiumTopBarCallButton(
+                    isUnlocked = isCallUnlocked,
+                    permissionStatus = permStatus,
+                    hasIncomingRequest = hasIncomingCallReq,
+                    onClick = {
+                        if (!isCallUnlocked) {
+                            showCallUnlockDialog = true
+                        } else if (permStatus == "accepted") {
+                            PrivateCallRepository.startPrivateCall(
+                                db = db,
+                                caller = liveCurrentUser,
+                                receiver = livePartner,
+                                onSuccess = { session -> activePrivateCallSession = session },
+                                onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
+                            )
+                        } else {
+                            showCallPermissionDialog = true
+                        }
+                    }
+                )
+
                 // Heart Proposal Trigger Icon (Single Heart / Double Heart)
                 Box(
                     modifier = Modifier
@@ -705,6 +765,29 @@ fun Advanced1v1ChatScreen(
             }
             HorizontalDivider(color = Color(0xFFECEAF5), thickness = 1.dp)
 
+            if (callPermission?.status == "pending" && callPermission?.receiverUid == currentUserId) {
+                InChatCallPermissionBanner(
+                    partnerName = livePartner.name,
+                    onAccept = {
+                        PrivateCallRepository.respondPermissionRequest(
+                            db = db,
+                            pairId = callPermission!!.pairId,
+                            accept = true,
+                            onSuccess = {
+                                Toast.makeText(context, "Private calling unlocked with ${livePartner.name}!", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    },
+                    onDecline = {
+                        PrivateCallRepository.respondPermissionRequest(
+                            db = db,
+                            pairId = callPermission!!.pairId,
+                            accept = false
+                        )
+                    }
+                )
+            }
+
             // -------------------------------------------------------------
             // 1.5 INBOX REAL-TIME ROOM JUMP EQUALIZER BANNER (Room Name + 8-Digit ID + Live Equalizer + Jump)
             // -------------------------------------------------------------
@@ -719,9 +802,19 @@ fun Advanced1v1ChatScreen(
                     }
                 }
                 Surface(
-                    color = Color(0xFFF3EEFF),
+                    color = Color(0xFF0F172A).copy(alpha = 0.72f),
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.2.dp, Brush.horizontalGradient(listOf(Color(0xFFEC4899), Color(0xFF7C3AED), Color(0xFF3B82F6)))),
+                    border = BorderStroke(
+                        1.4.dp,
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFFFF3D8B),
+                                Color(0xFF8B5CF6),
+                                Color(0xFF00E5FF)
+                            )
+                        )
+                    ),
+                    shadowElevation = 6.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -730,34 +823,48 @@ fun Advanced1v1ChatScreen(
                             onJumpToRoom(currentTargetRoom)
                         }
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .height(60.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            // Animated Live Equalizer
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 40.dp, height = 32.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF7C3AED).copy(alpha = 0.14f))
-                                    .padding(4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                DenseGalaAudioEqualizer(
-                                    modifier = Modifier.fillMaxSize(),
-                                    barCount = 12,
-                                    styleTheme = "event_theme_cyber_neon"
+                        // Full-width Long Glossy & Colorful Animated Equalizer Layer
+                        DenseGalaAudioEqualizer(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .alpha(0.84f),
+                            barCount = 42,
+                            styleTheme = "event_theme_cyber_neon"
+                        )
+
+                        // Glossy top-glass shine + subtle readability gradient
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.16f),
+                                            Color(0xFF0F172A).copy(alpha = 0.24f),
+                                            Color(0xFF090D16).copy(alpha = 0.52f)
+                                        )
+                                    )
                                 )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
+                        )
+
+                        // Overlaid Room Name, Room Number & Jump Pill
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Surface(
-                                        color = Color(0xFFFF1744),
+                                        color = Color(0xFFFF1744).copy(alpha = 0.90f),
                                         shape = RoundedCornerShape(4.dp)
                                     ) {
                                         Text(
@@ -765,49 +872,50 @@ fun Advanced1v1ChatScreen(
                                             color = Color.White,
                                             fontSize = 8.5.sp,
                                             fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = currentTargetRoom.title.ifBlank { currentTargetRoom.roomName.ifBlank { "${livePartner.name} chatting in the voice party now." } },
-                                        color = Color(0xFF151726),
+                                        text = currentTargetRoom.title.ifBlank { currentTargetRoom.roomName.ifBlank { "${livePartner.name}'s Voice Room" } },
+                                        color = Color.White,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 13.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${livePartner.name} chatting in the voice party now • ID: $publicRoomId",
-                                    color = Color(0xFF6D28D9),
+                                    text = "Room #$publicRoomId • ${livePartner.name} chatting now",
+                                    color = Color(0xFFE0E7FF),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
 
-                        Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
 
-                        // Jump Action Pill
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onJumpToRoom(currentTargetRoom)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899)),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                            modifier = Modifier.height(30.dp)
-                        ) {
-                            Text(
-                                text = "Jump 🚀",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Black
-                            )
+                            // Jump Action Pill
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onJumpToRoom(currentTargetRoom)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899).copy(alpha = 0.92f)),
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Text(
+                                    text = "Jump 🚀",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
                         }
                     }
                 }
@@ -1118,6 +1226,7 @@ fun Advanced1v1ChatScreen(
                                 roomId = targetRId,
                                 isMe = isMe,
                                 timeStr = inviteTimeStr,
+                                roomThumbnailUrl = msg.mediaUrl,
                                 onJoinClick = {
                                     if (targetRId.isNotBlank()) {
                                         db.collection("rooms").document(targetRId).get()
@@ -1478,17 +1587,26 @@ fun Advanced1v1ChatScreen(
                         )
                         db.collection("matches").document(matchId).collection("messages").add(newMsg)
 
-                        db.collection("matches").document(matchId).set(
+                        val sentTs = System.currentTimeMillis()
+                        val matchRef = db.collection("matches").document(matchId)
+                        matchRef.set(
                             mapOf(
                                 "matchId" to matchId,
                                 "users" to listOf(currentUserId, partner.uid),
                                 "lastMessage" to rawText,
+                                "lastSenderId" to currentUserId,
+                                "lastMessageTimestamp" to sentTs,
                                 "chatStreakDays" to newStreak,
                                 "lastChatDate" to todayStr,
-                                "timestamp" to System.currentTimeMillis()
+                                "timestamp" to sentTs
                             ),
                             SetOptions.merge()
-                        )
+                        ).addOnSuccessListener {
+                            matchRef.update(
+                                "unreadCounts.${partner.uid}", com.google.firebase.firestore.FieldValue.increment(1L),
+                                "unreadCounts.$currentUserId", 0L
+                            )
+                        }
                         IntimacyXpEngine.recordDailyMessageProgress(
                             db = db,
                             matchId = matchId,
@@ -1589,15 +1707,24 @@ fun Advanced1v1ChatScreen(
                                                 timestamp = System.currentTimeMillis()
                                             )
                                             db.collection("matches").document(matchId).collection("messages").add(voiceMsg)
-                                            db.collection("matches").document(matchId).set(
+                                            val voiceTs = System.currentTimeMillis()
+                                            val matchRef = db.collection("matches").document(matchId)
+                                            matchRef.set(
                                                 mapOf(
                                                     "matchId" to matchId,
                                                     "users" to listOf(currentUserId, partner.uid),
                                                     "lastMessage" to "🎙️ Voice note",
-                                                    "timestamp" to System.currentTimeMillis()
+                                                    "lastSenderId" to currentUserId,
+                                                    "lastMessageTimestamp" to voiceTs,
+                                                    "timestamp" to voiceTs
                                                 ),
                                                 SetOptions.merge()
-                                            )
+                                            ).addOnSuccessListener {
+                                                matchRef.update(
+                                                    "unreadCounts.${partner.uid}", com.google.firebase.firestore.FieldValue.increment(1L),
+                                                    "unreadCounts.$currentUserId", 0L
+                                                )
+                                            }
                                             Toast.makeText(context, "Voice note sent! 🎙️", Toast.LENGTH_SHORT).show()
                                         }
                                     }
@@ -1809,12 +1936,22 @@ fun Advanced1v1ChatScreen(
             )
         }
 
+        var heartOffsetX by remember { mutableFloatStateOf(0f) }
+        var heartOffsetY by remember { mutableFloatStateOf(0f) }
         FloatingIntimacyHeartBadge(
             intimacyLevel = currentIntimacyLevel,
             onClick = { showIntimacyCenterDialog = true },
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 10.dp)
+                .offset { IntOffset(heartOffsetX.roundToInt(), heartOffsetY.roundToInt()) }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        heartOffsetX += dragAmount.x
+                        heartOffsetY += dragAmount.y
+                    }
+                }
         )
 
         if (showIntimacyCenterDialog) {
@@ -1870,6 +2007,70 @@ fun Advanced1v1ChatScreen(
                         Text("Close", color = Color.Gray)
                     }
                 }
+            )
+        }
+
+        if (showCallUnlockDialog) {
+            CallUnlockRequirementDialog(
+                currentUser = liveCurrentUser,
+                onDismiss = { showCallUnlockDialog = false },
+                onOpenVip = {
+                    showCallUnlockDialog = false
+                    onOpenVipService()
+                }
+            )
+        }
+
+        if (showCallPermissionDialog) {
+            CallPermissionRequestDialog(
+                partner = livePartner,
+                permissionState = callPermission,
+                currentUserId = currentUserId,
+                onSendRequest = {
+                    PrivateCallRepository.sendPermissionRequest(
+                        db = db,
+                        currentUser = liveCurrentUser,
+                        partner = livePartner,
+                        onSuccess = {
+                            showCallPermissionDialog = false
+                            Toast.makeText(context, "Call Permission Request sent to ${livePartner.name}!", Toast.LENGTH_SHORT).show()
+                        },
+                        onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
+                    )
+                },
+                onAccept = {
+                    callPermission?.pairId?.let { pairId ->
+                        PrivateCallRepository.respondPermissionRequest(
+                            db = db,
+                            pairId = pairId,
+                            accept = true,
+                            onSuccess = {
+                                showCallPermissionDialog = false
+                                Toast.makeText(context, "Private calling unlocked! Tap Call to ring.", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                },
+                onDecline = {
+                    callPermission?.pairId?.let { pairId ->
+                        PrivateCallRepository.respondPermissionRequest(
+                            db = db,
+                            pairId = pairId,
+                            accept = false,
+                            onSuccess = { showCallPermissionDialog = false }
+                        )
+                    }
+                },
+                onDismiss = { showCallPermissionDialog = false }
+            )
+        }
+
+        if (activePrivateCallSession != null) {
+            ActivePrivateCallOverlay(
+                initialSession = activePrivateCallSession!!,
+                currentUserId = currentUserId,
+                db = db,
+                onCallEnded = { activePrivateCallSession = null }
             )
         }
 
@@ -2369,15 +2570,23 @@ fun Advanced1v1ChatScreen(
                                             timestamp = nowTs
                                         )
                                         db.collection("matches").document(matchId).collection("messages").add(giftMessage)
-                                        db.collection("matches").document(matchId).set(
+                                        val matchRef = db.collection("matches").document(matchId)
+                                        matchRef.set(
                                             mapOf(
                                                 "matchId" to matchId,
                                                 "users" to listOf(currentUserId, partner.uid),
                                                 "lastMessage" to "🎁 Sent ${selectedQuantity}x $currentSelectedName",
+                                                "lastSenderId" to currentUserId,
+                                                "lastMessageTimestamp" to nowTs,
                                                 "timestamp" to nowTs
                                             ),
                                             SetOptions.merge()
-                                        )
+                                        ).addOnSuccessListener {
+                                            matchRef.update(
+                                                "unreadCounts.${partner.uid}", com.google.firebase.firestore.FieldValue.increment(1L),
+                                                "unreadCounts.$currentUserId", 0L
+                                            )
+                                        }
 
                                         Toast.makeText(context, "🎉 Sent ${selectedQuantity}x $currentSelectedName to ${partner.name}!", Toast.LENGTH_SHORT).show()
                                     },

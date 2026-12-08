@@ -12,15 +12,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.shape.CircleShape
@@ -648,6 +651,28 @@ fun CompactFrameThumbnailBox(
  * Compact Video Gift Thumbnail with Live Animated Preview.
  */
 @Composable
+fun PurpleGemIcon(size: androidx.compose.ui.unit.Dp = 11.dp) {
+    androidx.compose.foundation.Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.22f, h * 0.14f)
+            lineTo(w * 0.78f, h * 0.14f)
+            lineTo(w * 0.96f, h * 0.42f)
+            lineTo(w * 0.50f, h * 0.92f)
+            lineTo(w * 0.04f, h * 0.42f)
+            close()
+        }
+        drawPath(
+            path = path,
+            brush = Brush.verticalGradient(
+                listOf(Color(0xFFE9D5FF), Color(0xFFA855F7), Color(0xFF7E22CE))
+            )
+        )
+    }
+}
+
+@Composable
 fun CompactVideoGiftThumbnailBox(
     gift: VideoGiftItem,
     canAfford: Boolean,
@@ -690,50 +715,26 @@ fun CompactVideoGiftThumbnailBox(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isSelected) Color(0xFF332048) else Color.White.copy(alpha = 0.05f))
-            .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) BrandGold else if (canAfford) BrandGold.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.12f),
-                shape = RoundedCornerShape(12.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) Color(0xFF211833) else Color.Transparent)
+            .then(
+                if (isSelected) Modifier.border(1.2.dp, Color(0xFFA855F7), RoundedCornerShape(10.dp))
+                else Modifier
             )
             .clickable { onClick() }
-            .padding(6.dp),
+            .padding(4.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(BrandGold),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "Selected",
-                    tint = BrandDark,
-                    modifier = Modifier.size(11.dp)
-                )
-            }
-        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxSize()
         ) {
-            // Live Running Animation Preview
+            // Clean Floating Thumbnail (No box clutter)
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.04f))
-                    .border(
-                        1.dp,
-                        if (canAfford) Brush.sweepGradient(listOf(BrandGold, BrandCoral, BrandGold))
-                        else Brush.linearGradient(listOf(Color.Gray, Color.DarkGray)),
-                        CircleShape
-                    ),
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (gift.thumbnailResId > 0) {
@@ -796,9 +797,9 @@ fun CompactVideoGiftThumbnailBox(
             // Gift Name
             Text(
                 text = gift.name,
-                color = Color.White,
+                color = Color(0xFFF1F5F9),
                 fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -806,20 +807,19 @@ fun CompactVideoGiftThumbnailBox(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Diamond Price
+            // Authentic Purple Gem Price (No yellow / no blue emoji)
             val formattedCost = formatDiamondCost(gift.cost)
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (canAfford) BrandGold.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
-                    .border(0.8.dp, if (canAfford) BrandGold.copy(alpha = 0.6f) else Color.Gray, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
+                PurpleGemIcon(size = 10.dp)
+                Spacer(modifier = Modifier.width(3.dp))
                 Text(
-                    text = "💎 $formattedCost",
-                    color = if (canAfford) BrandGold else Color.LightGray,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
+                    text = formattedCost,
+                    color = if (isSelected) Color(0xFFC4B5FD) else Color(0xFFCBD5E1),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

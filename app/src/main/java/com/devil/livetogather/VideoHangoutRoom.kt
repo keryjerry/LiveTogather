@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import com.google.firebase.firestore.FieldValue
@@ -152,6 +153,74 @@ fun VideoHangoutRoomDialog(
     var showShareInviteDialog by remember { mutableStateOf(false) }
     var showCommentInputDialog by remember { mutableStateOf(false) }
     var showInRoomInboxDialog by remember { mutableStateOf(false) }
+    var inRoomUnreadInboxCount by remember { mutableIntStateOf(0) }
+    var inRoomInboxPopupText by remember { mutableStateOf<String?>(null) }
+    var showFamilyLevelDialog by remember { mutableStateOf(false) }
+    var showInRoomGameLauncher by remember { mutableStateOf(false) }
+    var activeInRoomGame by remember { mutableStateOf<InRoomGameState?>(null) }
+
+    // Top 5 Transparent Voice Mics State (Real-Time Firestore + Agora Audio Sync)
+    val videoMicSeats = remember(room.id) {
+        mutableStateListOf<MicSeat>().apply {
+            addAll((0 until VideoMicRepository.SEAT_COUNT).map { MicSeat(seatIndex = it, label = "Mic ${it + 1}") })
+        }
+    }
+    var seatAgoraUids by remember(room.id) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var talkingVoiceUids by remember(room.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var adminSelectedMicSeat by remember { mutableStateOf<MicSeat?>(null) }
+    var speakerSelectedMicSeat by remember { mutableStateOf<MicSeat?>(null) }
+    var inviteTargetSeatIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingMicInvite by remember { mutableStateOf<VideoMicInvite?>(null) }
+    val isRoomAdminOrHost = isUserHost || room.adminUserIds.contains(currentUserId) || currentUser.hasRoomModerationAuthority()
+    val myVideoMicSeat = videoMicSeats.firstOrNull { it.uid == currentUserId && currentUserId.isNotBlank() }
+
+    DisposableEffect(currentUser.uid) {
+        if (currentUser.uid.isBlank()) return@DisposableEffect onDispose {}
+        var isInitialSnapshot = true
+        val seenMatchState = mutableMapOf<String, Pair<Long, String>>()
+        val locallyUnreadCounts = mutableMapOf<String, Int>()
+        val reg = db.collection("matches")
+            .whereArrayContains("users", currentUser.uid)
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    var totalUnread = 0
+                    var newestPopupText: String? = null
+                    snap.documents.forEach { d ->
+                        val sender = d.getString("lastSenderId") ?: ""
+                        val msgText = d.getString("lastMessage") ?: ""
+                        val ts = maxOf(d.getLong("lastMessageTimestamp") ?: 0L, d.getLong("timestamp") ?: 0L)
+                        @Suppress("UNCHECKED_CAST")
+                        val unreadMap = d.get("unreadCounts") as? Map<String, Any>
+                        val hasUnreadField = unreadMap?.containsKey(currentUser.uid) == true
+                        val docUnread = (unreadMap?.get(currentUser.uid) as? Number)?.toInt() ?: 0
+
+                        if (hasUnreadField && docUnread == 0) {
+                            locallyUnreadCounts.remove(d.id)
+                        } else if (docUnread > 0) {
+                            locallyUnreadCounts[d.id] = maxOf(docUnread, locallyUnreadCounts[d.id] ?: 0)
+                        }
+
+                        val prev = seenMatchState[d.id]
+                        if (!isInitialSnapshot && sender.isNotBlank() && sender != currentUser.uid) {
+                            val isNewIncoming = prev == null || ts > prev.first || (msgText.isNotBlank() && msgText != prev.second)
+                            if (isNewIncoming) {
+                                newestPopupText = msgText.ifBlank { "New message" }
+                                locallyUnreadCounts[d.id] = maxOf(docUnread, (locallyUnreadCounts[d.id] ?: 0) + 1)
+                            }
+                        }
+                        seenMatchState[d.id] = Pair(ts, msgText)
+                        totalUnread += maxOf(docUnread, locallyUnreadCounts[d.id] ?: 0)
+                    }
+                    isInitialSnapshot = false
+                    inRoomUnreadInboxCount = totalUnread
+                    if (newestPopupText != null && !showInRoomInboxDialog) {
+                        inRoomInboxPopupText = newestPopupText
+                        Toast.makeText(context, "🔴 New Inbox message: $newestPopupText", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        onDispose { reg.remove() }
+    }
     var showGiftStoreDialog by remember { mutableStateOf(false) }
     var giftCenterRecipient by remember { mutableStateOf<RoomMember?>(null) }
     var pendingIntimacyRequest by remember { mutableStateOf<Map<String, Any>?>(null) }
@@ -161,6 +230,7 @@ fun VideoHangoutRoomDialog(
     var showTrackSelectorDialog by remember { mutableStateOf(false) }
     var showEmojiTray by remember { mutableStateOf(false) }
     var activeGiftEvent by remember { mutableStateOf<GiftEvent?>(null) }
+    var lastPlayedGiftEventId by remember { mutableStateOf("") }
     var isFollowingHost by remember { mutableStateOf(false) }
     var hostFollowerCount by remember(room.id) { mutableStateOf(0) }
     var showFollowCelebrationDialog by remember { mutableStateOf(false) }
@@ -301,6 +371,23 @@ fun VideoHangoutRoomDialog(
             override fun onUserOffline(uid: Int, reason: Int) {
                 remoteVideoUids.remove(uid)
             }
+
+            override fun onAudioVolumeIndication(
+                speakers: Array<out io.agora.rtc2.IRtcEngineEventHandler.AudioVolumeInfo>?,
+                totalVolume: Int
+            ) {
+                val active = mutableSetOf<String>()
+                speakers?.forEach { sp ->
+                    if (sp.volume > 15) {
+                        if (sp.uid == 0) {
+                            if (currentUserId.isNotBlank()) active.add(currentUserId)
+                        } else {
+                            seatAgoraUids[sp.uid]?.let { uidStr -> active.add(uidStr) }
+                        }
+                    }
+                }
+                talkingVoiceUids = active
+            }
         })
 
         AgoraVideoManager.joinRoom(
@@ -314,6 +401,55 @@ fun VideoHangoutRoomDialog(
         onDispose {
             AgoraVideoManager.setEventListener(null)
             AgoraVideoManager.leaveRoom()
+        }
+    }
+
+    // 1.5 Real-Time Top 5 Voice Mics Firestore Listener & Agora Audio Role Sync
+    DisposableEffect(room.id, currentUserId) {
+        if (room.id.isBlank()) return@DisposableEffect onDispose {}
+        val micsReg = db.collection("rooms").document(room.id).collection("video_mics")
+            .addSnapshotListener { snap, _ ->
+                val parsed = VideoMicRepository.parseSeats(snap)
+                videoMicSeats.clear()
+                videoMicSeats.addAll(parsed)
+                seatAgoraUids = VideoMicRepository.parseSeatAgoraUids(snap)
+            }
+        val inviteReg = if (currentUserId.isNotBlank()) {
+            db.collection("rooms").document(room.id).collection("video_mic_invites")
+                .document(currentUserId)
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null && snap.exists()) {
+                        pendingMicInvite = VideoMicInvite(
+                            targetUid = snap.getString("targetUid") ?: currentUserId,
+                            seatIndex = (snap.getLong("seatIndex") ?: 0L).toInt(),
+                            invitedBy = snap.getString("invitedBy") ?: room.hostName,
+                            timestamp = snap.getLong("timestamp") ?: 0L
+                        )
+                    } else {
+                        pendingMicInvite = null
+                    }
+                }
+        } else null
+
+        onDispose {
+            micsReg.remove()
+            inviteReg?.remove()
+            val seated = videoMicSeats.firstOrNull { it.uid == currentUserId }
+            if (seated != null) {
+                VideoMicRepository.vacateSeat(db, room.id, seated.seatIndex, isLocked = seated.isLocked)
+            }
+        }
+    }
+
+    LaunchedEffect(myVideoMicSeat?.seatIndex, myVideoMicSeat?.isMuted, isUserHost, isUserCoHost) {
+        if (!isUserHost && !isUserCoHost) {
+            AgoraVideoManager.setVoiceMicRole(
+                onMic = myVideoMicSeat != null,
+                muted = myVideoMicSeat?.isMuted == true,
+                keepVideoPublished = false
+            )
+        } else if (myVideoMicSeat != null) {
+            AgoraVideoManager.setMuted(myVideoMicSeat.isMuted)
         }
     }
 
@@ -521,7 +657,7 @@ fun VideoHangoutRoomDialog(
                     val latest = snapshot.documents[0].toObject(GiftEvent::class.java)
                     if (latest != null) {
                         val now = System.currentTimeMillis()
-                        if (now - latest.timestamp < 15000L && latest.id != activeGiftEvent?.id) {
+                        if (now - latest.timestamp < 15000L && latest.id.isNotBlank() && latest.id != lastPlayedGiftEventId && latest.id != activeGiftEvent?.id) {
                             val isPlayingVideoGift = activeGiftEvent?.let {
                                 it.animationType.equals("video_mp4", ignoreCase = true) ||
                                     it.giftId.endsWith("_mp4", ignoreCase = true) ||
@@ -530,6 +666,7 @@ fun VideoHangoutRoomDialog(
                                     VIDEO_GIFT_CATALOG.any { g -> g.id == it.giftId }
                             } ?: false
                             if (!isPlayingVideoGift) {
+                                lastPlayedGiftEventId = latest.id
                                 activeGiftEvent = latest
                             }
                         }
@@ -812,12 +949,18 @@ fun VideoHangoutRoomDialog(
                 if (winSnap != null && winSnap.exists()) {
                     val currentWins = (winSnap.getLong("pkWins") ?: 0L).toInt() + 1
                     val currentScore = (winSnap.getLong("pkScore") ?: 0L) + winScore
-                    val newPkLvl = LevelBadgeSystem.calculatePkLevel(currentWins)
+                    val newPkLvl = maxOf(LevelBadgeSystem.calculatePkLevel(currentWins), currentWins).coerceIn(1, 50)
+                    val newBadgeId = PkBadgeSystem.badgeIdForLevel(newPkLvl)
+                    @Suppress("UNCHECKED_CAST")
+                    val prevEquipped = (winSnap.get("equippedBadges") as? List<String>) ?: emptyList()
+                    val updatedEquipped = (prevEquipped.filterNot { it.startsWith("badge_pk_win_lv_") } + newBadgeId).distinct()
                     userRef.update(
                         mapOf(
                             "pkWins" to currentWins,
                             "pkScore" to currentScore,
-                            "pkLevel" to newPkLvl
+                            "pkLevel" to newPkLvl,
+                            "unlockedBadges" to FieldValue.arrayUnion(newBadgeId),
+                            "equippedBadges" to updatedEquipped
                         )
                     )
                 }
@@ -829,7 +972,8 @@ fun VideoHangoutRoomDialog(
     fun executeExit() {
         val targetHost = room.hostUid.ifBlank { room.hostId }
         if (isUserHost || (currentUserId.isNotBlank() && targetHost == currentUserId)) {
-            val updates = mapOf<String, Any>(
+            val shouldRevertToAudio = room.category.isNotBlank() && room.category != "video_stream"
+            val updates = mutableMapOf<String, Any>(
                 "isHostLive" to false,
                 "isLive" to false,
                 "statusMessage" to "OFFLINE",
@@ -837,6 +981,10 @@ fun VideoHangoutRoomDialog(
                 "endedAt" to System.currentTimeMillis(),
                 "isPlaying" to false
             )
+            if (shouldRevertToAudio) {
+                updates["roomType"] = "audio"
+                updates["isVideoRoom"] = false
+            }
             db.collection("rooms").document(room.id).update(updates)
             if (room.category.isNotBlank()) {
                 db.collection("intent_categories").document(room.category)
@@ -1243,76 +1391,94 @@ fun VideoHangoutRoomDialog(
                         }
                     }
 
-                    // Top-Right: Viewers, Controls (Strictly separated for Host vs Viewer)
+                    // Top-Right: Share, Viewers, PK Battle, Settings, Power (Exact Audio Room Layout & Spacing - Zero Touching)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(end = 2.dp)
                     ) {
+                        // 0. Share / Invite Friends Button (Exact Audio Room Top Bar Position)
+                        IconButton(
+                            onClick = { showShareInviteDialog = true },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Share",
+                                tint = BrandGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
                         // 1. Viewer Count Badge (Tap opens list)
                         Surface(
-                            color = Color.Black.copy(alpha = 0.55f),
+                            color = Color.Black.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(50),
-                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.25f)),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                             modifier = Modifier.clickable { showAllViewersDialog = true }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Visibility,
                                     contentDescription = "Live Viewers",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(13.dp)
+                                    tint = Color.LightGray,
+                                    modifier = Modifier.size(12.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "${activeMembers.size.coerceAtLeast(1)}",
                                     color = Color.White,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
 
                         if (isUserHost) {
-                            // HOST CONTROLS:
-                            // A. Camera Flip Button (Front / Back)
-                            IconButton(
-                                onClick = { AgoraVideoManager.switchCamera() },
-                                modifier = Modifier.size(34.dp)
+                            // 2. Host PK Battle Button (Exact Audio Room 30.dp Dark Circle + Red/Gold Border)
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(if (room.isPkActive) Color(0xFFFF1744) else BrandCard.copy(alpha = 0.85f))
+                                    .border(1.dp, if (room.isPkActive) BrandGold else Color(0xFFFF5252).copy(alpha = 0.8f), CircleShape)
+                                    .clickable {
+                                        if (room.isPkActive) endPkBattle() else startPkBattle()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.FlipCameraAndroid,
-                                    contentDescription = "Switch Camera",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
+                                Text(
+                                    text = if (room.isPkActive) "🔥" else "⚔️",
+                                    fontSize = 13.sp
                                 )
                             }
 
-                            // B. Host 3-Dots Settings Menu
+                            // 3. Host 3-Dots Settings Menu
                             IconButton(
                                 onClick = { showRoomSettingsDialog = true },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = "Host Settings",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
 
-                            // C. Host Power Exit Button (Confirms Live End)
+                            // 4. Host Power Exit Button (Confirms Live End)
                             IconButton(
                                 onClick = { showExitOrKeepDialog = true },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.PowerSettingsNew,
                                     contentDescription = "End Live Stream",
                                     tint = Color(0xFFFF5252),
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         } else {
@@ -1320,13 +1486,13 @@ fun VideoHangoutRoomDialog(
                             // A. Viewer 3-Dots Options (Leave Stage if on stage, Report, Share, Info)
                             IconButton(
                                 onClick = { showRoomSettingsDialog = true },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = "Stream Options",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
 
@@ -1348,6 +1514,38 @@ fun VideoHangoutRoomDialog(
                         }
                     }
                 }
+
+                // TOP 5 TRANSPARENT VOICE MICS ROW (Directly below top header buttons)
+                VideoRoomTopMicsRow(
+                    seats = videoMicSeats,
+                    talkingUids = talkingVoiceUids,
+                    currentUserId = currentUserId,
+                    onSeatClick = { seat ->
+                        when {
+                            isRoomAdminOrHost -> adminSelectedMicSeat = seat
+                            seat.uid == currentUserId && currentUserId.isNotBlank() -> speakerSelectedMicSeat = seat
+                            seat.uid.isNotBlank() -> {
+                                val member = activeMembers.find { it.uid == seat.uid } ?: RoomMember(
+                                    uid = seat.uid,
+                                    name = seat.name,
+                                    photoUrl = seat.photo
+                                )
+                                selectedMemberForProfile = member
+                            }
+                            seat.isLocked -> Toast.makeText(context, "🔒 Mic ${seat.seatIndex + 1} is locked by host.", Toast.LENGTH_SHORT).show()
+                            else -> {
+                                VideoMicRepository.joinSeat(
+                                    db = db,
+                                    roomId = room.id,
+                                    seatIndex = seat.seatIndex,
+                                    user = currentUser,
+                                    allSeats = videoMicSeats,
+                                    agoraUid = localAgoraUid
+                                )
+                            }
+                        }
+                    }
+                )
             }
 
             // -------------------------------------------------------------
@@ -1572,8 +1770,207 @@ fun VideoHangoutRoomDialog(
                 }
             }
 
+            // RIGHT-SIDE COLLAPSIBLE FLOATING ACTION DOCK (Matches Audio Room Structure: Family Level, Store Bag, 3D Games, Gift Box)
+            if (!inRoomInboxPopupText.isNullOrBlank()) {
+                InRoomInboxAlertPopup(
+                    messageText = inRoomInboxPopupText!!,
+                    unreadCount = inRoomUnreadInboxCount.coerceAtLeast(1),
+                    onOpenInbox = {
+                        inRoomInboxPopupText = null
+                        showInRoomInboxDialog = true
+                    },
+                    onDismiss = { inRoomInboxPopupText = null },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 56.dp, bottom = 78.dp)
+                        .zIndex(45f)
+                )
+            }
+
+            if (activeInRoomGame == null) {
+                var isRightActionDockCollapsed by remember { mutableStateOf(false) }
+                val rightDockScrollState = rememberScrollState()
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 10.dp, bottom = 86.dp)
+                        .zIndex(25f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (!isRightActionDockCollapsed) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xD9111827),
+                            border = BorderStroke(1.dp, Color(0x9994A3B8)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clickable { isRightActionDockCollapsed = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Hide Action Buttons",
+                                    tint = Color(0xFFE2E8F0),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+
+                    AnimatedVisibility(
+                        visible = !isRightActionDockCollapsed,
+                        enter = slideInVertically(initialOffsetY = { it }) + expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { it }) + shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rightDockScrollState),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // 0. FLOATING 4-SQUARE ROOMS HUB BUTTON (Exact Audio Room Match)
+                            FloatingFourSquareRoomHubButton(
+                                isCinemaActive = false,
+                                isFamilyRoomActive = room.isFamilyRoom,
+                                isVideoRoomActive = true,
+                                onClick = { showRoomSettingsDialog = true }
+                            )
+
+                            // 0B. FLIP CAMERA BUTTON (Host / Co-Host — keeps Top Bar identical to Audio Room)
+                            if (isUserHost || isUserCoHost) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1E293B).copy(alpha = 0.9f))
+                                        .border(1.2.dp, BrandGold.copy(alpha = 0.8f), CircleShape)
+                                        .clickable { AgoraVideoManager.switchCamera() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FlipCameraAndroid,
+                                        contentDescription = "Switch Camera",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            // 0C. MUSIC SELECTOR BUTTON (Moved up into Dock so it never overlaps Gift Box)
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.sweepGradient(
+                                            listOf(
+                                                Color(0xFF8E24AA),
+                                                Color(0xFFFF4081),
+                                                BrandGold,
+                                                Color(0xFF8E24AA)
+                                            )
+                                        )
+                                    )
+                                    .border(1.2.dp, BrandGold, CircleShape)
+                                    .clickable {
+                                        if (!isUserHost && !currentUser.isOfficialAdmin()) {
+                                            Toast.makeText(context, "Only room host or admin can select music 🎵", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            showTrackSelectorDialog = true
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("🎵", fontSize = 19.sp)
+                            }
+
+                            if (room.isFamilyRoom) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4C1D95).copy(alpha = 0.92f))
+                                        .border(1.2.dp, Color(0xFFF59E0B), CircleShape)
+                                        .clickable { showFamilyLevelDialog = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("🏆", fontSize = 18.sp)
+                                }
+                            }
+
+                            // 1. LUXURY STORE / BAG BUTTON (Intimacy Gifts, Frames, Rings)
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF7E22CE).copy(alpha = 0.88f))
+                                    .border(1.2.dp, BrandGold, CircleShape)
+                                    .clickable { showLuxuryStoreDialog = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("🛍️", fontSize = 18.sp)
+                            }
+
+                            // 2. IN-ROOM 3D GAME CLUB LAUNCHER BUTTON
+                            Animated3DGameLauncherButton(
+                                onClick = { showInRoomGameLauncher = true }
+                            )
+
+                            // 3. GIFT STORE BUTTON
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.sweepGradient(
+                                            listOf(
+                                                Color(0xFFFF1744),
+                                                Color(0xFFFFB300),
+                                                Color(0xFFFF4081),
+                                                Color(0xFFFF1744)
+                                            )
+                                        )
+                                    )
+                                    .border(1.2.dp, BrandGold, CircleShape)
+                                    .clickable { showGiftStoreDialog = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("🎁", fontSize = 19.sp)
+                            }
+                        }
+                    }
+
+                    if (isRightActionDockCollapsed) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xE6111827),
+                            border = BorderStroke(1.2.dp, BrandGold.copy(alpha = 0.8f)),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable { isRightActionDockCollapsed = false }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowUp,
+                                    contentDescription = "Show Action Buttons",
+                                    tint = BrandGold,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // -------------------------------------------------------------
-            // LAYER 4: BOTTOM ACTION TOOLBAR (6 Standard Buttons)
+            // LAYER 4: BOTTOM ACTION TOOLBAR (Exact Audio Room 5-Button Layout: Comment, Mic/Request, Volume, Inbox, Emoji)
             // -------------------------------------------------------------
             Surface(
                 color = Color.Black.copy(alpha = 0.75f),
@@ -1585,7 +1982,7 @@ fun VideoHangoutRoomDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1598,7 +1995,7 @@ fun VideoHangoutRoomDialog(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
+                                .background(Color.Black.copy(alpha = 0.55f))
                                 .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1606,7 +2003,7 @@ fun VideoHangoutRoomDialog(
                                 imageVector = Icons.Default.ChatBubbleOutline,
                                 contentDescription = "Comment",
                                 tint = Color.White,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
@@ -1614,47 +2011,24 @@ fun VideoHangoutRoomDialog(
                     }
 
                     // 2. Stage Mic / Request Button
-                    if (isUserHost) {
-                        // Host Mic Toggle
+                    if (isUserHost || isUserCoHost) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (isMuted) Color(0xFFFF1744).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, if (isMuted) Color(0xFFFF1744) else Color.White.copy(alpha = 0.25f), CircleShape)
+                                .background(if (isMuted) Color(0xFF281518) else Color.Black.copy(alpha = 0.55f))
+                                .border(1.dp, if (isMuted) Color(0xFFFF5252).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.25f), CircleShape)
                                 .clickable {
                                     isMuted = !isMuted
                                     AgoraVideoManager.setMuted(isMuted)
-                                    Toast.makeText(context, if (isMuted) "Microphone Muted" else "Microphone Live", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, if (isMuted) "Microphone Muted 🔇" else "Microphone Live 🎙️", Toast.LENGTH_SHORT).show()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                                 contentDescription = "Mic",
-                                tint = if (isMuted) Color(0xFFFF5252) else Color.White,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    } else if (isUserCoHost) {
-                        // Co-Host (Guest on Stage) Mic Toggle
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(if (isMuted) Color(0xFFFF1744).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, if (isMuted) Color(0xFFFF1744) else Color.White.copy(alpha = 0.25f), CircleShape)
-                                .clickable {
-                                    isMuted = !isMuted
-                                    AgoraVideoManager.setMuted(isMuted)
-                                    Toast.makeText(context, if (isMuted) "Microphone Muted" else "Microphone Live", Toast.LENGTH_SHORT).show()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                                contentDescription = "Mic",
-                                tint = if (isMuted) Color(0xFFFF5252) else Color.White,
+                                tint = if (isMuted) Color(0xFFFF8A80) else Color.White,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -1691,69 +2065,40 @@ fun VideoHangoutRoomDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.clickable {
                             isSpeakerOn = !isSpeakerOn
-                            Toast.makeText(context, if (isSpeakerOn) "Speaker Output" else "Earpiece Output", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, if (isSpeakerOn) "Speaker Output 🔊" else "Earpiece Output 🔇", Toast.LENGTH_SHORT).show()
                         }
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                                .background(if (!isSpeakerOn) Color(0xFF251A1D) else Color.Black.copy(alpha = 0.55f))
+                                .border(1.dp, if (!isSpeakerOn) Color.Red.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.25f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = if (isSpeakerOn) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                 contentDescription = "Volume",
-                                tint = Color.White,
+                                tint = if (isSpeakerOn) BrandCyan else Color(0xFFFF8A80),
                                 modifier = Modifier.size(19.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text("Volume", color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Volume", color = if (!isSpeakerOn) Color(0xFFFF8A80) else Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                     }
 
-                    if (isUserHost) {
-                        // 4. HOST: PK Battle Quick Control
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(if (room.isPkActive) Color(0xFFFF1744).copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, if (room.isPkActive) Color(0xFFFF1744) else BrandGold.copy(alpha = 0.6f), CircleShape)
-                                .clickable {
-                                    if (room.isPkActive) {
-                                        endPkBattle()
-                                    } else {
-                                        startPkBattle()
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("⚔️", fontSize = 17.sp)
+                    // 4. Stylish Inbox Button with "Inbox" label & Real-Time Unread Badge
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable {
+                            inRoomInboxPopupText = null
+                            showInRoomInboxDialog = true
                         }
-
-                        // 5. HOST: Room Settings Sheet
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                .clickable { showRoomSettingsDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White, modifier = Modifier.size(19.dp))
-                        }
-
-                        // 6. HOST: Stylish Inbox Button with "Inbox" label
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { showInRoomInboxDialog = true }
-                        ) {
+                    ) {
+                        Box(modifier = Modifier.size(38.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .fillMaxSize()
                                     .clip(CircleShape)
                                     .background(Brush.linearGradient(listOf(Color(0xFF6D28D9), Color(0xFFEC4899))))
                                     .border(1.2.dp, BrandGold, CircleShape),
@@ -1761,139 +2106,46 @@ fun VideoHangoutRoomDialog(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Inbox", tint = Color.White, modifier = Modifier.size(17.dp))
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text("Inbox", color = BrandGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        }
-
-                        // 6B. HOST: Luxury Store (Avatar Frames, Rings, Mic Links)
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF7E22CE).copy(alpha = 0.85f))
-                                .border(1.2.dp, BrandGold, CircleShape)
-                                .clickable { showLuxuryStoreDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("🎒", fontSize = 18.sp)
-                        }
-
-                        // 7. HOST: Luxury Gift Store Button (Host can gift co-hosts & viewers)
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.sweepGradient(
-                                        listOf(
-                                            Color(0xFFFF1744),
-                                            Color(0xFFFFB300),
-                                            Color(0xFFFF4081),
-                                            Color(0xFFFF1744)
-                                        )
+                            if (inRoomUnreadInboxCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF1744))
+                                        .border(1.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (inRoomUnreadInboxCount > 9) "9+" else "$inRoomUnreadInboxCount",
+                                        color = Color.White,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Black
                                     )
-                                )
-                                .border(1.5.dp, BrandGold, CircleShape)
-                                .clickable { showGiftStoreDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("🎁", fontSize = 19.sp)
-                        }
-                    } else {
-                        // 4. VIEWER: Stylish Inbox Button with "Inbox" label
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable { showInRoomInboxDialog = true }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(Color(0xFF6D28D9), Color(0xFFEC4899))))
-                                    .border(1.2.dp, BrandGold, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Inbox", tint = Color.White, modifier = Modifier.size(17.dp))
+                                }
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text("Inbox", color = BrandGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text("Inbox", color = BrandGold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
 
-                        // 4B. VIEWER: Emoji / Like Reaction Button with "Emoji" label
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                floatingEmojis.add(Pair("❤️", System.currentTimeMillis()))
-                            }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFF1744).copy(alpha = 0.15f))
-                                    .border(1.dp, Color(0xFFFF1744).copy(alpha = 0.5f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("😊", fontSize = 17.sp)
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text("Emoji", color = Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                        }
-
-                        // 5. VIEWER: Share Stream Button
+                    // 5. Live Emoji Reaction Button with "Emoji" label (Available for BOTH Host & Viewer - Exact Audio Room Match)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { showEmojiTray = !showEmojiTray }
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                                .clickable {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Join Live Stream on LiveTogather!")
-                                        putExtra(Intent.EXTRA_TEXT, "Watch ${room.hostName}'s live broadcast on LiveTogather! Room ID: $displayRoomId")
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Live Stream"))
-                                },
+                                .background(if (showEmojiTray) BrandGold.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.55f))
+                                .border(1.dp, if (showEmojiTray) BrandGold else Color.White.copy(alpha = 0.25f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Text("😊", fontSize = 17.sp)
                         }
-
-                        // 5B. VIEWER: Luxury Store (Avatar Frames, Rings, Mic Links)
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF7E22CE).copy(alpha = 0.85f))
-                                .border(1.2.dp, BrandGold, CircleShape)
-                                .clickable { showLuxuryStoreDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("🎒", fontSize = 17.sp)
-                        }
-
-                        // 6. VIEWER: Luxury Gift Store Button
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.sweepGradient(
-                                        listOf(
-                                            Color(0xFFFF1744),
-                                            Color(0xFFFFB300),
-                                            Color(0xFFFF4081),
-                                            Color(0xFFFF1744)
-                                        )
-                                    )
-                                )
-                                .border(1.5.dp, BrandGold, CircleShape)
-                                .clickable { showGiftStoreDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("🎁", fontSize = 20.sp)
-                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text("Emoji", color = if (showEmojiTray) BrandGold else Color.White.copy(alpha = 0.9f), fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1970,39 +2222,6 @@ fun VideoHangoutRoomDialog(
                         }
                     }
                 )
-            }
-
-            // -------------------------------------------------------------
-            // LAYER 4C: MUSIC FLOATING ICON BUTTON DIRECTLY ABOVE GIFT BOX
-            // -------------------------------------------------------------
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 14.dp, bottom = 82.dp)
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.sweepGradient(
-                            listOf(
-                                Color(0xFF8E24AA),
-                                Color(0xFFFF4081),
-                                BrandGold,
-                                Color(0xFF8E24AA)
-                            )
-                        )
-                    )
-                    .border(1.2.dp, BrandGold, CircleShape)
-                    .clickable {
-                        if (!isUserHost && !currentUser.isOfficialAdmin()) {
-                            Toast.makeText(context, "Only room host or admin can select music 🎵", Toast.LENGTH_SHORT).show()
-                        } else {
-                            showTrackSelectorDialog = true
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("🎵", fontSize = 19.sp)
             }
 
             // -------------------------------------------------------------
@@ -2373,6 +2592,95 @@ fun VideoHangoutRoomDialog(
                 )
             }
 
+            if (showShareInviteDialog) {
+                InviteFollowersDialog(
+                    currentUser = currentUser,
+                    room = room,
+                    db = db,
+                    onDismiss = { showShareInviteDialog = false }
+                )
+            }
+
+            if (showFamilyLevelDialog) {
+                FamilyLevelCenterDialog(
+                    room = room,
+                    currentUser = currentUser,
+                    db = db,
+                    onDismiss = { showFamilyLevelDialog = false }
+                )
+            }
+
+            if (showInRoomGameLauncher) {
+                InRoomGameLauncherDialog(
+                    roomId = room.id,
+                    onDismiss = { showInRoomGameLauncher = false },
+                    onGameSelected = { gameType ->
+                        showInRoomGameLauncher = false
+                        RoomLevelUpEngine.addRoomActivityXp(
+                            db = db,
+                            roomId = room.id,
+                            category = room.category,
+                            xpDelta = 50L
+                        )
+                        if (room.isFamilyRoom && currentUser.uid.isNotBlank()) {
+                            val famAction = when (gameType) {
+                                "truth_dare" -> "truth_dare"
+                                "draw_guess" -> "draw_guess"
+                                else -> "truth_dare"
+                            }
+                            FamilyLevelEngine.recordFamilyActionXp(
+                                db = db,
+                                roomId = room.id,
+                                uid = currentUser.uid,
+                                name = currentUser.name.ifBlank { "Member" },
+                                photoUrl = currentUser.photo,
+                                actionKey = famAction,
+                                xpDelta = 90L
+                            )
+                        }
+                        activeInRoomGame = launchInRoomGame(
+                            roomId = room.id,
+                            gameType = gameType,
+                            currentUser = currentUser,
+                            db = db,
+                            allProfiles = allProfiles
+                        )
+                    },
+                    onCarromSelected = { maxPlayers, betDiamonds ->
+                        showInRoomGameLauncher = false
+                        RoomLevelUpEngine.addRoomActivityXp(
+                            db = db,
+                            roomId = room.id,
+                            category = room.category,
+                            xpDelta = (betDiamonds.toLong().coerceAtLeast(10L) * 2L)
+                        )
+                        activeInRoomGame = launchInRoomGame(
+                            roomId = room.id,
+                            gameType = "carrom",
+                            currentUser = currentUser,
+                            db = db,
+                            maxPlayers = maxPlayers,
+                            betDiamonds = betDiamonds,
+                            allProfiles = allProfiles
+                        )
+                    }
+                )
+            }
+
+            if (activeInRoomGame != null) {
+                InRoomGameArenaOverlay(
+                    roomId = room.id,
+                    gameState = activeInRoomGame!!,
+                    currentUser = currentUser,
+                    isHost = isUserHost,
+                    isAdmin = false,
+                    allProfiles = allProfiles,
+                    liveComments = liveComments,
+                    db = db,
+                    onClose = { activeInRoomGame = null }
+                )
+            }
+
             if (showGuestLimitExpiredDialog) {
                 RoomRechargePaywallModal(
                     onDismiss = {
@@ -2574,6 +2882,26 @@ fun VideoHangoutRoomDialog(
                         if (recipientUid.isBlank() || recipientUid == currentUser.uid) {
                             Toast.makeText(context, "Select a valid gift recipient.", Toast.LENGTH_SHORT).show()
                         } else {
+                            // Close Gift Store Dialog IMMEDIATELY & start instant local playback (0ms delay)
+                            showGiftStoreDialog = false
+                            giftCenterRecipient = null
+                            val localGiftEventId = "local_${UUID.randomUUID()}"
+                            lastPlayedGiftEventId = localGiftEventId
+                            activeGiftEvent = GiftEvent(
+                                id = localGiftEventId,
+                                roomId = room.id,
+                                senderId = currentUser.uid,
+                                senderName = currentUser.name,
+                                senderPhoto = currentUser.photo,
+                                giftId = giftItem.id,
+                                giftName = giftItem.name,
+                                giftEmoji = giftItem.emoji,
+                                cost = giftItem.cost,
+                                animationType = giftItem.animationType,
+                                timestamp = System.currentTimeMillis(),
+                                targetUserName = selectedRecipientName.ifBlank { room.hostName },
+                                drawableResId = giftItem.thumbnailResId
+                            )
                             GiftTransactionService.sendGift(
                                 roomId = room.id,
                                 giftId = giftItem.id,
@@ -2582,7 +2910,10 @@ fun VideoHangoutRoomDialog(
                                 fromBackpack = false
                             ).addOnSuccessListener { result ->
                                 userDiamonds = result.senderDiamonds ?: userDiamonds.toLong()
-                                activeGiftEvent = result.event
+                                lastPlayedGiftEventId = result.event.id
+                                if (activeGiftEvent == null) {
+                                    activeGiftEvent = result.event
+                                }
                                 if (giftItem.id.contains("intimacy", true) || giftItem.id.contains("ring", true) ||
                                     giftItem.id.contains("proposal", true) || giftItem.id.contains("couple", true) ||
                                     giftItem.id.contains("bestie", true) || giftItem.id.contains("necklace", true)) {
@@ -2640,10 +2971,11 @@ fun VideoHangoutRoomDialog(
                                 db.collection("rooms").document(room.id).collection("live_comments")
                                     .document(comment.id).set(comment)
                                     .addOnFailureListener { error -> Log.e("VideoHangoutRoom", "Failed to publish gift comment.", error) }
-                                showGiftStoreDialog = false
-                                giftCenterRecipient = null
                                 Toast.makeText(context, "Sent ${giftItem.name}.", Toast.LENGTH_SHORT).show()
                             }.addOnFailureListener { error ->
+                                if (activeGiftEvent?.id == localGiftEventId) {
+                                    activeGiftEvent = null
+                                }
                                 Log.e("VideoHangoutRoom", "Gift transaction failed.", error)
                                 Toast.makeText(context, error.localizedMessage ?: "Could not send gift.", Toast.LENGTH_LONG).show()
                             }
@@ -2678,6 +3010,7 @@ fun VideoHangoutRoomDialog(
                         if (recipientUids.isEmpty()) {
                             Toast.makeText(context, "No eligible gift recipient is seated.", Toast.LENGTH_SHORT).show()
                         } else {
+                            showGiftStoreDialog = false
                             val totalCost = giftItem.cost * quantity * recipientUids.size
                             GiftTransactionService.sendGift(
                                 roomId = room.id,
@@ -2783,6 +3116,63 @@ fun VideoHangoutRoomDialog(
                 )
             }
 
+            // Top 5 Voice Mic Dialogs (Host Admin / Speaker Control / Invite / Accept)
+            adminSelectedMicSeat?.let { seat ->
+                VideoMicHostAdminDialog(
+                    seat = seat,
+                    onToggleMute = { VideoMicRepository.toggleMuteSeat(db, room.id, seat.seatIndex, seat.isMuted) },
+                    onRemoveUser = { VideoMicRepository.vacateSeat(db, room.id, seat.seatIndex, isLocked = seat.isLocked) },
+                    onToggleLock = { VideoMicRepository.toggleLockSeat(db, room.id, seat.seatIndex, seat.isLocked) },
+                    onInviteListener = { inviteTargetSeatIndex = seat.seatIndex },
+                    onDismiss = { adminSelectedMicSeat = null }
+                )
+            }
+
+            speakerSelectedMicSeat?.let { seat ->
+                VideoMicSpeakerControlDialog(
+                    seat = seat,
+                    onToggleMuteSelf = { VideoMicRepository.toggleMuteSeat(db, room.id, seat.seatIndex, seat.isMuted) },
+                    onLeaveMic = { VideoMicRepository.vacateSeat(db, room.id, seat.seatIndex, isLocked = seat.isLocked) },
+                    onDismiss = { speakerSelectedMicSeat = null }
+                )
+            }
+
+            inviteTargetSeatIndex?.let { targetSeatIdx ->
+                val seatedUids = videoMicSeats.mapNotNull { it.uid.takeIf(String::isNotBlank) }.toSet()
+                val candidates = activeMembers.filter { it.uid.isNotBlank() && it.uid != currentUserId && it.uid !in seatedUids }
+                VideoMicInviteListenerDialog(
+                    seatIndex = targetSeatIdx,
+                    candidates = candidates,
+                    onInvite = { member ->
+                        VideoMicRepository.sendInvite(db, room.id, targetSeatIdx, member.uid, currentUser.name)
+                        Toast.makeText(context, "Invited ${member.name} to Mic ${targetSeatIdx + 1}", Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { inviteTargetSeatIndex = null }
+                )
+            }
+
+            pendingMicInvite?.let { invite ->
+                VideoMicInviteAcceptDialog(
+                    invite = invite,
+                    onAccept = {
+                        VideoMicRepository.clearInvite(db, room.id, currentUserId)
+                        VideoMicRepository.joinSeat(
+                            db = db,
+                            roomId = room.id,
+                            seatIndex = invite.seatIndex,
+                            user = currentUser,
+                            allSeats = videoMicSeats,
+                            agoraUid = localAgoraUid
+                        )
+                        pendingMicInvite = null
+                    },
+                    onDecline = {
+                        VideoMicRepository.clearInvite(db, room.id, currentUserId)
+                        pendingMicInvite = null
+                    }
+                )
+            }
+
             if (showRoomSettingsDialog) {
                 if (isUserHost) {
                     VideoRoomSettingsSheet(
@@ -2843,13 +3233,8 @@ fun VideoHangoutRoomDialog(
                             showRoomSettingsDialog = false
                         },
                         onShareRoom = {
-                            val sendIntent = android.content.Intent().apply {
-                                action = android.content.Intent.ACTION_SEND
-                                putExtra(android.content.Intent.EXTRA_TEXT, "Watch ${room.hostName}'s live stream on LiveTogather! Join here: https://livetogather.app/room/${room.id}")
-                                type = "text/plain"
-                            }
-                            context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Live Stream"))
                             showRoomSettingsDialog = false
+                            showShareInviteDialog = true
                         },
                         onReportRoom = {
                             val report = ReportTicket(
@@ -5010,10 +5395,15 @@ fun VideoRoomSettingsSheet(
                                         Button(
                                             onClick = {
                                                 onSetOffline()
-                                                val offlineUpdates = mapOf<String, Any>(
+                                                val shouldRevertToAudio = room.category.isNotBlank() && room.category != "video_stream"
+                                                val offlineUpdates = mutableMapOf<String, Any>(
                                                     "isHostLive" to false,
                                                     "statusMessage" to "OFFLINE"
                                                 )
+                                                if (shouldRevertToAudio) {
+                                                    offlineUpdates["roomType"] = "audio"
+                                                    offlineUpdates["isVideoRoom"] = false
+                                                }
                                                 db.collection("rooms").document(room.id).update(offlineUpdates)
                                                 if (room.category.isNotBlank()) {
                                                     db.collection("intent_categories").document(room.category)

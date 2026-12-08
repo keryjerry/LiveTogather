@@ -5085,13 +5085,16 @@ fun RoomConversionHubDialog(
     onToggleFamilyRoom: (Boolean) -> Unit,
     onOpenFamilyInviteDialog: () -> Unit,
     onSwitchToVideoStream: () -> Unit,
+    onSwitchToPk20Battle: () -> Unit = {},
     onOpenMusicPlayer: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val isStandardAudioActive = !isCinemaActive && !room.isVideoRoom && !room.isFamilyRoom
+    val isPk20Active = room.roomType == "pk_battle"
+    val isStandardAudioActive = !isCinemaActive && !room.isVideoRoom && !room.isFamilyRoom && !isPk20Active
     val canUnlockYouTube = WatchPartyCinemaEngine.canUnlockCinemaWatchParty(currentUser, currentRoomLevel)
     val canUnlockFamily = WatchPartyCinemaEngine.canUnlockFamilyRoom(currentUser, currentRoomLevel)
+    val canUnlockPk20 = currentUser.canUnlockPk20MicRoom(currentRoomLevel)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -5252,6 +5255,78 @@ fun RoomConversionHubDialog(
                         },
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // 20-MIC PK BATTLE ROOM OPTION (10v10 Team Arena • Level 20+ or 1M Diamond Recharge)
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isPk20Active) Color(0xFF2B1810) else Color(0xFF1A2030),
+                    border = BorderStroke(
+                        width = if (isPk20Active) 1.6.dp else 1.dp,
+                        color = if (isPk20Active) Color(0xFFFF9800) else if (canUnlockPk20) Color(0x99FF6D00) else Color(0xFF475569)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (!canModerateRoom) {
+                                Toast.makeText(context, "Only Host or Admin can switch room modes", Toast.LENGTH_SHORT).show()
+                            } else if (!canUnlockPk20 && !isPk20Active) {
+                                Toast.makeText(
+                                    context,
+                                    "🔒 20-Mic PK Battle Room requires VIP or Level 20+ (or 1,000,000 💎)!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                onSwitchToPk20Battle()
+                                onDismiss()
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (!canUnlockPk20 && !isPk20Active) "🔒" else "⚔️", fontSize = 18.sp)
+                            Column {
+                                Text(
+                                    text = "20-Mic PK Battle Room",
+                                    color = if (isPk20Active) Color(0xFFFFD54F) else Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = if (isPk20Active) "ACTIVE • 10v10 Team Arena"
+                                    else if (canUnlockPk20) "10v10 Team Arena • VIP / Lv.20+ Unlocked"
+                                    else "🔒 Unlocks at VIP or Level 20+",
+                                    color = if (isPk20Active) Color(0xFFFFB74D) else Color(0xFF94A3B8),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (isPk20Active) Color(0xFF10B981) else if (canUnlockPk20) Color(0xFFFF6D00) else Color(0xFF334155),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = if (isPk20Active) "ACTIVE" else if (canUnlockPk20) "Lv.20+" else "🔒 Lv.20",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
 
                 // PLAY MUSIC OPTION INSIDE 4-BOX MENU (Opens Music Selector / Restores Floating Music Player)
@@ -5522,7 +5597,7 @@ fun FamilyRoomMembersInviteDialog(
         }
         allProfiles.forEach { p ->
             if (p.uid.isNotBlank() && p.uid != room.hostUid && p.uid != room.hostId && !map.containsKey(p.uid)) {
-                map[p.uid] = p.name.ifBlank { "User" } to p.photo
+                map[p.uid] = p.name.ifBlank { p.userId.takeIf { it.isNotBlank() }?.let { "ID $it" } ?: "Member" } to p.photo
             }
         }
         val q = searchQuery.trim().lowercase(Locale.US)

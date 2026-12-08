@@ -202,7 +202,9 @@ class FirestoreRefreshEngine(
                 try {
                     // Auto-heal legacy match documents where users array was not stored
                     try {
-                        val allMatchesSnap = db.collection("matches").limit(50).get().await()
+                        val allMatchesSnap = db.collection("matches")
+                            .whereArrayContains("users", currentUserId)
+                            .limit(50).get().await()
                         for (doc in allMatchesSnap.documents) {
                             val usersList = doc.get("users") as? List<*>
                             if (usersList == null || usersList.isEmpty()) {

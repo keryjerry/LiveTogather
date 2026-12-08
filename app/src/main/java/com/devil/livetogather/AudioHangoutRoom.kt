@@ -1205,25 +1205,96 @@ fun CreateRoomDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Room Type Info (Standard Audio Hangout Room at Creation; YouTube Lv.5+ & Family Lv.10+ are In-Room 4-Square Options)
+                // Room Type Selector: Standard 12-Mic Audio Lounge vs 20-Mic PK Battle Room (Locked below Level 20 unless 1M Diamonds)
+                val createWealthLvl = LevelBadgeSystem.getEffectiveWealthLevel(currentUser)
+                val createCharmLvl = LevelBadgeSystem.getEffectiveCharmLevel(currentUser)
+                val createMaxLvl = maxOf(createWealthLvl, createCharmLvl, currentUser.level)
+                val canUnlockPk20AtCreate = currentUser.canUnlockPk20MicRoom(createMaxLvl)
                 Text("Room Type", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brush.horizontalGradient(listOf(BrandCoral, BrandOrange)))
-                        .border(1.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-                        .padding(vertical = 10.dp, horizontal = 8.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "🎙️ Audio Lounge (YouTube Unlocks In-Room at Lv.5 • Family at Lv.10)",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
+                    val isAudioSelected = selectedRoomType != "pk_battle"
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isAudioSelected) Brush.horizontalGradient(listOf(BrandCoral, BrandOrange))
+                                else Brush.linearGradient(listOf(BrandDark, BrandDark))
+                            )
+                            .border(
+                                1.dp,
+                                if (isAudioSelected) Color.White.copy(alpha = 0.85f) else BrandBorder,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable { selectedRoomType = "audio" }
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "🎙️ Audio Lounge",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "12 Mics • Standard",
+                                color = Color.White.copy(alpha = 0.8f),
+                                fontSize = 9.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+
+                    val isPkSelected = selectedRoomType == "pk_battle"
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isPkSelected) Brush.horizontalGradient(listOf(Color(0xFFFF6D00), Color(0xFFFFB300)))
+                                else Brush.linearGradient(listOf(BrandDark, BrandDark))
+                            )
+                            .border(
+                                1.dp,
+                                if (isPkSelected) Color(0xFFFFD54F) else if (canUnlockPk20AtCreate) Color(0x88FF9800) else BrandBorder,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable {
+                                if (!canUnlockPk20AtCreate) {
+                                    Toast.makeText(
+                                        context,
+                                        "🔒 20-Mic PK Battle Room requires VIP or Level 20+ (or 1,000,000 💎)!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    selectedRoomType = "pk_battle"
+                                }
+                            }
+                            .padding(vertical = 10.dp, horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (canUnlockPk20AtCreate) "⚔️ 20-Mic PK" else "🔒 20-Mic PK",
+                                color = if (isPkSelected) Color.White else if (canUnlockPk20AtCreate) Color(0xFFFFD54F) else Color(0xFF94A3B8),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = if (canUnlockPk20AtCreate) "10v10 Arena • VIP / Lv.20+" else "Unlocks VIP / Lv.20+",
+                                color = if (isPkSelected) Color.White.copy(alpha = 0.9f) else Color(0xFF94A3B8),
+                                fontSize = 9.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -1258,7 +1329,7 @@ fun CreateRoomDialog(
                                         Toast.makeText(context, "👑 VIP Room can only be created by VIP Level 1+ members!", Toast.LENGTH_SHORT).show()
                                     } else {
                                         selectedCategory = cat.id
-                                        selectedRoomType = "audio"
+                                        if (selectedRoomType != "pk_battle") selectedRoomType = "audio"
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1359,8 +1430,12 @@ fun CreateRoomDialog(
                         val effCharmLvl = LevelBadgeSystem.getEffectiveCharmLevel(currentUser)
                         val highestHostLvl = maxOf(effWealthLvl, effCharmLvl)
 
-                        if (selectedRoomType == "audio" && highestHostLvl < 3 && !currentUser.photoVerifiedChat && !isUnrestrictedOfficial) {
+                        if ((selectedRoomType == "audio" || selectedRoomType == "pk_battle") && highestHostLvl < 3 && !currentUser.photoVerifiedChat && !isUnrestrictedOfficial) {
                             Toast.makeText(context, "🔒 रूम क्रिएशन नियम: ऑडियो रूम होस्ट करने के लिए न्यूनतम लेवल 3 या सेल्फी वेरिफिकेशन आवश्यक है!", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        if (selectedRoomType == "pk_battle" && !currentUser.canUnlockPk20MicRoom(maxOf(highestHostLvl, currentUser.level))) {
+                            Toast.makeText(context, "🔒 20-Mic PK Battle Room requires VIP or Level 20+ (or 1,000,000 💎)!", Toast.LENGTH_LONG).show()
                             return@Button
                         }
                         if (selectedCategory == "love_zone" && highestHostLvl < 10 && !isUnrestrictedOfficial) {
@@ -5828,6 +5903,101 @@ fun RoomSettingsDialog(
                                 }
                             }
                         }
+
+                        // 00A-2. 20-MIC PK BATTLE ROOM CONVERSION (AUDIO CATEGORY ONLY)
+                        item {
+                            val isPk20Room = room.roomType == "pk_battle"
+                            val canUnlockPk20 = currentUser.canUnlockPk20MicRoom(liveRoomLvl)
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E132B)),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0xFFEF4444), Color(0xFFFFD700), Color(0xFF3B82F6))))
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text("⚔️ 20-Mic PK Battle Room", color = Color(0xFFFDE047), fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = Color(0x33F59E0B),
+                                            border = BorderStroke(0.6.dp, Color(0xFFFBBF24))
+                                        ) {
+                                            Text(
+                                                text = "20 MICS",
+                                                color = Color(0xFFFDE047),
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = when {
+                                            isPk20Room -> "✅ Active: 20-Mic PK Battle Arena with custom PK Sofa Set & all audio room features."
+                                            liveRoomLvl >= 20 -> "✅ Unlocked Free (Room Level $liveRoomLvl ≥ 20). Convert to 20-Mic PK Battle Arena."
+                                            canUnlockPk20 -> "✅ Unlocked via 1,000,000+ Diamond Recharge. Convert to 20-Mic PK Battle Arena."
+                                            else -> "🔒 Free at Room Level 20+ (Current: Lv.$liveRoomLvl) OR unlock below Level 20 with a 1,000,000 (10 Lakh) Diamond recharge."
+                                        },
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        fontSize = 11.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Button(
+                                        onClick = {
+                                            if (!isPk20Room && !canUnlockPk20) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "🔒 Reach Room Level 20+ (Current: Lv.$liveRoomLvl) OR Recharge 1,000,000 Diamonds to unlock 20-Mic PK Battle Room!",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                return@Button
+                                            }
+                                            val targetType = if (isPk20Room) "audio" else "pk_battle"
+                                            val updates = mapOf<String, Any>(
+                                                "roomType" to targetType,
+                                                "isVideoRoom" to false
+                                            )
+                                            db.collection("rooms").document(room.id).update(updates)
+                                            if (room.category.isNotBlank()) {
+                                                db.collection("intent_categories").document(room.category)
+                                                    .collection("rooms").document(room.id).update(updates)
+                                            }
+                                            if (targetType == "pk_battle") {
+                                                val micCol = db.collection("rooms").document(room.id).collection("mic_seats")
+                                                for (i in 0 until 20) {
+                                                    micCol.document(i.toString()).set(
+                                                        mapOf("seatIndex" to i, "label" to if (i == 0) "Host 👑" else "Mic ${i + 1}"),
+                                                        SetOptions.merge()
+                                                    )
+                                                }
+                                            }
+                                            onUpdateRoom?.invoke(room.copy(roomType = targetType))
+                                            Toast.makeText(
+                                                context,
+                                                if (targetType == "pk_battle") "⚔️ Converted to 20-Mic PK Battle Room!" else "🎙️ Converted back to Standard Audio Room!",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            onDismiss()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isPk20Room) Color(0xFF334155) else if (canUnlockPk20) Color(0xFF7C3AED) else Color(0xFF475569)
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isPk20Room) "🔄 Convert Back to Standard Audio" else if (canUnlockPk20) "⚔️ Convert to 20-Mic PK Battle" else "🔒 Locked (Lv.20+ or 1M 💎)",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // 00B. OFFICIAL STAFF & MODERATOR ROOM SUSPENSION CONTROLS
@@ -6915,102 +7085,103 @@ fun RoomExitOptionsDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
     ) {
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1423)),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.5.dp, BrandGold.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF140F24)),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(
+                1.2.dp,
+                Brush.linearGradient(listOf(BrandGold.copy(alpha = 0.85f), Color(0xFFEC4899).copy(alpha = 0.7f)))
+            ),
+            modifier = Modifier.fillMaxWidth(0.82f)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF23183A).copy(alpha = 0.65f), Color(0xFF120E1E))
+                        )
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Brush.sweepGradient(listOf(BrandCoral, BrandGold, Color(0xFFFF5252))))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PowerSettingsNew,
-                        contentDescription = "Exit Options",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "Room Session Options",
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Text(
-                    text = roomTitle,
-                    color = BrandGold,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Option 1: KEEP ROOM (Mini-Player In-App PIP)
-                Button(
-                    onClick = onKeep,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCard),
-                    border = BorderStroke(1.2.dp, BrandCyan.copy(alpha = 0.85f)),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Brush.sweepGradient(listOf(BrandCoral, BrandGold, Color(0xFFFF5252))))
+                            .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.PictureInPicture, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text("Keep in Background (Mini-Player)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("Stay seated on mic while exploring app", color = Color.Gray, fontSize = 9.sp)
+                        Icon(
+                            imageVector = Icons.Default.PowerSettingsNew,
+                            contentDescription = "Exit Options",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Leave Room?",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        if (roomTitle.isNotBlank()) {
+                            Text(
+                                text = roomTitle,
+                                color = BrandGold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Option 2: EXIT ROOM
-                Button(
-                    onClick = onExit,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Default.PowerSettingsNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(if (isHost) "Exit Room (Host)" else "Exit Room", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text(if (isHost) "Room stays live if Admin present" else "Vacate seat & leave", color = Color.White.copy(alpha = 0.8f), fontSize = 9.sp)
-                        }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel", color = Color.LightGray, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Option 1: KEEP ROOM (Mini-Player)
+                    Button(
+                        onClick = onKeep,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E293B)),
+                        border = BorderStroke(1.dp, BrandCyan.copy(alpha = 0.75f)),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.PictureInPicture, contentDescription = null, tint = BrandCyan, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Mini-Player", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+
+                    // Option 2: EXIT ROOM
+                    Button(
+                        onClick = onExit,
+                        modifier = Modifier.weight(1f).height(40.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.PowerSettingsNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(if (isHost) "Exit (Host)" else "Exit Room", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                 }
             }
         }
@@ -7311,6 +7482,56 @@ fun AudioHangoutRoomDialog(
     var showShareInviteDialog by remember { mutableStateOf(false) }
     var showCommentInputDialog by remember { mutableStateOf(false) }
     var showInRoomInboxDialog by remember { mutableStateOf(false) }
+    var inRoomUnreadInboxCount by remember { mutableIntStateOf(0) }
+    var inRoomInboxPopupText by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(currentUser.uid) {
+        if (currentUser.uid.isBlank()) return@DisposableEffect onDispose {}
+        var isInitialSnapshot = true
+        val seenMatchState = mutableMapOf<String, Pair<Long, String>>()
+        val locallyUnreadCounts = mutableMapOf<String, Int>()
+        val reg = db.collection("matches")
+            .whereArrayContains("users", currentUser.uid)
+            .addSnapshotListener { snap, _ ->
+                if (snap != null) {
+                    var totalUnread = 0
+                    var newestPopupText: String? = null
+                    snap.documents.forEach { d ->
+                        val sender = d.getString("lastSenderId") ?: ""
+                        val msgText = d.getString("lastMessage") ?: ""
+                        val ts = maxOf(d.getLong("lastMessageTimestamp") ?: 0L, d.getLong("timestamp") ?: 0L)
+                        @Suppress("UNCHECKED_CAST")
+                        val unreadMap = d.get("unreadCounts") as? Map<String, Any>
+                        val hasUnreadField = unreadMap?.containsKey(currentUser.uid) == true
+                        val docUnread = (unreadMap?.get(currentUser.uid) as? Number)?.toInt() ?: 0
+
+                        if (hasUnreadField && docUnread == 0) {
+                            locallyUnreadCounts.remove(d.id)
+                        } else if (docUnread > 0) {
+                            locallyUnreadCounts[d.id] = maxOf(docUnread, locallyUnreadCounts[d.id] ?: 0)
+                        }
+
+                        val prev = seenMatchState[d.id]
+                        if (!isInitialSnapshot && sender.isNotBlank() && sender != currentUser.uid) {
+                            val isNewIncoming = prev == null || ts > prev.first || (msgText.isNotBlank() && msgText != prev.second)
+                            if (isNewIncoming) {
+                                newestPopupText = msgText.ifBlank { "New message" }
+                                locallyUnreadCounts[d.id] = maxOf(docUnread, (locallyUnreadCounts[d.id] ?: 0) + 1)
+                            }
+                        }
+                        seenMatchState[d.id] = Pair(ts, msgText)
+                        totalUnread += maxOf(docUnread, locallyUnreadCounts[d.id] ?: 0)
+                    }
+                    isInitialSnapshot = false
+                    inRoomUnreadInboxCount = totalUnread
+                    if (newestPopupText != null && !showInRoomInboxDialog) {
+                        inRoomInboxPopupText = newestPopupText
+                        Toast.makeText(context, "🔴 New Inbox message: $newestPopupText", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        onDispose { reg.remove() }
+    }
     var isFollowingHost by remember { mutableStateOf(false) }
     var showFollowCelebrationDialog by remember { mutableStateOf(false) }
     var hostFollowerCount by remember { mutableStateOf(0) }
@@ -7560,6 +7781,36 @@ fun AudioHangoutRoomDialog(
                         if (rLvl > userRoomStayLevel) userRoomStayLevel = rLvl
                     }
                 )
+                if (room.isFamilyRoom && newRoomStay > 0L && newRoomStay % 1800L == 0L) {
+                    val isHostUser = room.hostUid == currentUser.uid || room.hostId == currentUser.uid
+                    if (isHostUser) {
+                        FamilyLevelEngine.recordFamilyActionXp(
+                            db = db,
+                            roomId = room.id,
+                            uid = currentUser.uid,
+                            name = currentUser.name.ifBlank { "Member" },
+                            photoUrl = currentUser.photo,
+                            actionKey = "mic_30m",
+                            xpDelta = 180L
+                        )
+                    } else {
+                        db.collection("rooms").document(room.id).collection("mic_seats")
+                            .whereEqualTo("uid", currentUser.uid).limit(1).get()
+                            .addOnSuccessListener { seatSnap ->
+                                if (!seatSnap.isEmpty) {
+                                    FamilyLevelEngine.recordFamilyActionXp(
+                                        db = db,
+                                        roomId = room.id,
+                                        uid = currentUser.uid,
+                                        name = currentUser.name.ifBlank { "Member" },
+                                        photoUrl = currentUser.photo,
+                                        actionKey = "mic_30m",
+                                        xpDelta = 180L
+                                    )
+                                }
+                            }
+                    }
+                }
             }
 
             // STRICTLY apply 1-hour limit ONLY to first-time free guests with 0 coins, 0 recharge, no VIP
@@ -7828,12 +8079,18 @@ fun AudioHangoutRoomDialog(
                 if (winSnap != null && winSnap.exists()) {
                     val currentWins = (winSnap.getLong("pkWins") ?: 0L).toInt() + 1
                     val currentScore = (winSnap.getLong("pkScore") ?: 0L) + winScore
-                    val newPkLvl = LevelBadgeSystem.calculatePkLevel(currentWins)
+                    val newPkLvl = maxOf(LevelBadgeSystem.calculatePkLevel(currentWins), currentWins).coerceIn(1, 50)
+                    val newBadgeId = PkBadgeSystem.badgeIdForLevel(newPkLvl)
+                    @Suppress("UNCHECKED_CAST")
+                    val prevEquipped = (winSnap.get("equippedBadges") as? List<String>) ?: emptyList()
+                    val updatedEquipped = (prevEquipped.filterNot { it.startsWith("badge_pk_win_lv_") } + newBadgeId).distinct()
                     userRef.update(
                         mapOf(
                             "pkWins" to currentWins,
                             "pkScore" to currentScore,
-                            "pkLevel" to newPkLvl
+                            "pkLevel" to newPkLvl,
+                            "unlockedBadges" to FieldValue.arrayUnion(newBadgeId),
+                            "equippedBadges" to updatedEquipped
                         )
                     )
                 }
@@ -8629,7 +8886,8 @@ fun AudioHangoutRoomDialog(
                         } else null
                     }
 
-                    val fullList = (0..11).map { idx ->
+                    val maxSeatIdx = if (room.roomType == "pk_battle") 19 else 11
+                    val fullList = (0..maxSeatIdx).map { idx ->
                         seats.find { it.seatIndex == idx } ?: MicSeat(
                             seatIndex = idx,
                             label = if (idx == 0) "Host 👑" else "Mic ${idx + 1}",
@@ -8685,14 +8943,15 @@ fun AudioHangoutRoomDialog(
         }
     }
 
-    // Host-only one-time initialization of 12 mic seats (Clean, outside of snapshot listener)
-    LaunchedEffect(isUserHost, room.id) {
+    // Host-only initialization of 12 (or 20 for PK Battle) mic seats in Firestore (Clean, outside of snapshot listener)
+    LaunchedEffect(isUserHost, room.id, room.roomType) {
         if (!isUserHost || room.id.isBlank()) return@LaunchedEffect
         try {
+            val targetMaxIdx = if (room.roomType == "pk_battle") 19 else 11
             val micSeatsRef = db.collection("rooms").document(room.id).collection("mic_seats")
             micSeatsRef.get().addOnSuccessListener { snap ->
                 if (snap != null && snap.isEmpty) {
-                    val defaultSeats = (0..11).map { idx ->
+                    val defaultSeats = (0..targetMaxIdx).map { idx ->
                         if (idx == 0) {
                             MicSeat(seatIndex = 0, label = "Host 👑", uid = currentUser.uid, name = currentUser.name, photo = currentUser.photo, role = "host")
                         } else {
@@ -8704,7 +8963,7 @@ fun AudioHangoutRoomDialog(
                     }
                 } else if (snap != null) {
                     val existingIndices = snap.documents.mapNotNull { it.getLong("seatIndex")?.toInt() }.toSet()
-                    for (idx in 0..11) {
+                    for (idx in 0..targetMaxIdx) {
                         if (!existingIndices.contains(idx)) {
                             val newSeat = if (idx == 0) {
                                 MicSeat(seatIndex = 0, label = "Host 👑", uid = currentUser.uid, name = currentUser.name, photo = currentUser.photo, role = "host")
@@ -8890,12 +9149,6 @@ fun AudioHangoutRoomDialog(
             giftTargetRegistry.isPkActive = room.isPkActive
             giftTargetRegistry.pkParticipantScores.clear()
             giftTargetRegistry.pkParticipantScores.putAll(room.pkParticipantScores)
-            if (room.pkHost1Uid.isNotBlank() && (giftTargetRegistry.pkParticipantScores[room.pkHost1Uid] ?: 0L) < room.pkHost1Score) {
-                giftTargetRegistry.pkParticipantScores[room.pkHost1Uid] = room.pkHost1Score
-            }
-            if (room.pkHost2Uid.isNotBlank() && (giftTargetRegistry.pkParticipantScores[room.pkHost2Uid] ?: 0L) < room.pkHost2Score) {
-                giftTargetRegistry.pkParticipantScores[room.pkHost2Uid] = room.pkHost2Score
-            }
         }
         CompositionLocalProvider(LocalGiftTargetRegistry provides giftTargetRegistry) {
         Box(
@@ -9444,29 +9697,52 @@ fun AudioHangoutRoomDialog(
                                     )
                                 }
 
-                                // 4. STYLISH INBOX BUTTON WITH "Inbox" LABEL
+                                // 4. STYLISH INBOX BUTTON WITH "Inbox" LABEL & REAL-TIME UNREAD BADGE
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.clickable { showInRoomInboxDialog = true }
+                                    modifier = Modifier.clickable {
+                                        inRoomInboxPopupText = null
+                                        showInRoomInboxDialog = true
+                                    }
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.linearGradient(
-                                                    listOf(Color(0xFF6D28D9), Color(0xFFEC4899))
+                                    Box(modifier = Modifier.size(38.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(Color(0xFF6D28D9), Color(0xFFEC4899))
+                                                    )
                                                 )
+                                                .border(1.2.dp, BrandGold, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = "Messages Inbox",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(17.dp)
                                             )
-                                            .border(1.2.dp, BrandGold, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Messages Inbox",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(17.dp)
-                                        )
+                                        }
+                                        if (inRoomUnreadInboxCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFFF1744))
+                                                    .border(1.dp, Color.White, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (inRoomUnreadInboxCount > 9) "9+" else "$inRoomUnreadInboxCount",
+                                                    color = Color.White,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
+                                        }
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
@@ -9581,22 +9857,28 @@ fun AudioHangoutRoomDialog(
                     // ---------------------------------------------------------
                     // 2.5 STAGE SECTION (15-MIC GALA, VIP ROYAL, OR 12-MIC STAGE)
                     // ---------------------------------------------------------
-                    val is15MicRoom = room.category.equals("official_event", ignoreCase = true) ||
+                    val isPk20RoomStage = room.roomType == "pk_battle"
+                    val is15MicRoom = !isPk20RoomStage && (room.category.equals("official_event", ignoreCase = true) ||
                         room.category.equals("mega_star_gala", ignoreCase = true) ||
                         room.title.contains("15-Mic", ignoreCase = true) ||
                         room.title.contains("Gala", ignoreCase = true) ||
                         room.roomName.contains("15-Mic", ignoreCase = true) ||
-                        micSeats.size >= 15
+                        micSeats.size in 15..16)
 
                     val stageSeats = if (micSeats.isNotEmpty()) {
-                        if (is15MicRoom && micSeats.size < 16) {
+                        val targetCount = when {
+                            isPk20RoomStage -> 20
+                            is15MicRoom -> 16
+                            else -> 12
+                        }
+                        if (micSeats.size < targetCount) {
                             val existingMap = micSeats.associateBy { it.seatIndex }
-                            (0..15).map { idx ->
+                            (0 until targetCount).map { idx ->
                                 existingMap[idx] ?: if (idx == 0) MicSeat(seatIndex = 0, label = "Host 👑", uid = targetHostId, name = hostName, photo = hostPhoto, role = "host")
                                 else MicSeat(seatIndex = idx, label = "Mic ${idx + 1}", uid = "", name = "", photo = "", role = "speaker")
                             }
                         } else micSeats
-                    } else (0 until (if (is15MicRoom) 16 else 12)).map { idx ->
+                    } else (0 until (if (isPk20RoomStage) 20 else if (is15MicRoom) 16 else 12)).map { idx ->
                         if (idx == 0) MicSeat(seatIndex = 0, label = "Host 👑", uid = targetHostId, name = hostName, photo = hostPhoto, role = "host")
                         else MicSeat(seatIndex = idx, label = "Mic ${idx + 1}", uid = "", name = "", photo = "", role = "speaker")
                     }
@@ -9736,6 +10018,34 @@ fun AudioHangoutRoomDialog(
                         // Royal Blue & Gold Room Task Reward Banner
                         RoomTaskRewardBanner(
                             onClick = { showRoomTaskDialog = true }
+                        )
+                    } else if (isPk20RoomStage) {
+                        if (room.isPkActive) {
+                            val pkElapsedSec = if (room.pkStartTime > 0L) ((System.currentTimeMillis() - room.pkStartTime) / 1000L).toInt() else 0
+                            val pkRemainingSec = (room.pkDurationSec - pkElapsedSec).coerceAtLeast(0)
+                            ExpandablePkGiftBattleBox(
+                                room = room,
+                                micSeats = stageSeats,
+                                allProfiles = allProfiles,
+                                remainingSec = pkRemainingSec,
+                                isHost = isUserHost || isUserAdmin,
+                                onEndPk = { endPkBattle() }
+                            )
+                        }
+                        Pk20MicStageSection(
+                            seats = stageSeats,
+                            currentUserId = currentUser.uid,
+                            isHost = isUserAdmin,
+                            isLocalTalking = isLocalTalking,
+                            allProfiles = allProfiles,
+                            roomAdminIds = room.adminUserIds,
+                            userActiveFrame = activeUserFrame,
+                            userActiveMicEffect = userActiveMicEffect,
+                            activeEmojiReactions = activeEmojiReactions,
+                            onSeatClick = handleSeatClick,
+                            onProfileClick = { seat: MicSeat ->
+                                handleSeatClick(seat)
+                            }
                         )
                     } else if (is15MicRoom) {
                         // Part 4: Real-Time Event Gifting Leaderboard & PK Scoreboard Strip
@@ -10673,6 +10983,22 @@ fun AudioHangoutRoomDialog(
                 }
 
                 // RIGHT-SIDE FLOATING 4-BUTTON STACK (YouTube Player, Store Bag, 3D Game Club, Gift Box) — Scrollable & Collapsible Up/Down via Arrow Toggle
+                if (!inRoomInboxPopupText.isNullOrBlank()) {
+                    InRoomInboxAlertPopup(
+                        messageText = inRoomInboxPopupText!!,
+                        unreadCount = inRoomUnreadInboxCount.coerceAtLeast(1),
+                        onOpenInbox = {
+                            inRoomInboxPopupText = null
+                            showInRoomInboxDialog = true
+                        },
+                        onDismiss = { inRoomInboxPopupText = null },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 56.dp, bottom = 10.dp)
+                            .zIndex(45f)
+                    )
+                }
+
                 if (activeInRoomGame == null) {
                     var isRightActionDockCollapsed by remember { mutableStateOf(false) }
                     val rightDockScrollState = rememberScrollState()
@@ -11369,6 +11695,7 @@ fun AudioHangoutRoomDialog(
                         "https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=1080&q=80"
                     }
                     room = room.copy(
+                        roomType = "audio",
                         isWatchPartyActive = false,
                         isFamilyRoom = false,
                         privacy = if (room.category == "vip_room") "vip_only" else "public",
@@ -11376,6 +11703,12 @@ fun AudioHangoutRoomDialog(
                         eventThemeStyle = "",
                         watchPartyUpdatedBy = updaterName
                     )
+                    val stdUpdates = mapOf<String, Any>("roomType" to "audio", "isVideoRoom" to false)
+                    db.collection("rooms").document(room.id).update(stdUpdates)
+                    if (room.category.isNotBlank()) {
+                        db.collection("intent_categories").document(room.category)
+                            .collection("rooms").document(room.id).update(stdUpdates)
+                    }
                     WatchPartyCinemaEngine.updateRoomWatchPartyState(
                         db = db,
                         room = room,
@@ -11449,6 +11782,34 @@ fun AudioHangoutRoomDialog(
                     com.devil.livetogather.agora.AgoraVoiceManager.leaveRoom()
                     Toast.makeText(context, "📹 Switching to Live Video Stream...", Toast.LENGTH_SHORT).show()
                     onConvertToVideo?.invoke(room.copy(roomType = "video", title = finalTitle))
+                },
+                onSwitchToPk20Battle = {
+                    val canUnlockPk20 = currentUser.canUnlockPk20MicRoom(currentRoomLevel)
+                    if (!canUnlockPk20 && room.roomType != "pk_battle") {
+                        Toast.makeText(
+                            context,
+                            "🔒 20-Mic PK Battle Room unlocks at Room Level 20 (or 1,000,000 💎 Recharge)! Current: Lv.$currentRoomLevel",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        val updaterName = currentUser.name.ifBlank { "Host" }
+                        val pkUpdates = mapOf<String, Any>(
+                            "roomType" to "pk_battle",
+                            "isVideoRoom" to false,
+                            "isWatchPartyActive" to false
+                        )
+                        room = room.copy(
+                            roomType = "pk_battle",
+                            isWatchPartyActive = false,
+                            watchPartyUpdatedBy = updaterName
+                        )
+                        db.collection("rooms").document(room.id).update(pkUpdates)
+                        if (room.category.isNotBlank()) {
+                            db.collection("intent_categories").document(room.category)
+                                .collection("rooms").document(room.id).update(pkUpdates)
+                        }
+                        Toast.makeText(context, "⚔️ Switched to 20-Mic PK Battle Arena!", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 onOpenMusicPlayer = {
                     isFloatingMusicDismissed = false
@@ -12301,6 +12662,22 @@ fun AudioHangoutRoomDialog(
                         category = room.category,
                         xpDelta = 50L
                     )
+                    if (room.isFamilyRoom && currentUser.uid.isNotBlank()) {
+                        val famAction = when (gameType) {
+                            "truth_dare" -> "truth_dare"
+                            "draw_guess" -> "draw_guess"
+                            else -> "truth_dare"
+                        }
+                        FamilyLevelEngine.recordFamilyActionXp(
+                            db = db,
+                            roomId = room.id,
+                            uid = currentUser.uid,
+                            name = currentUser.name.ifBlank { "Member" },
+                            photoUrl = currentUser.photo,
+                            actionKey = famAction,
+                            xpDelta = 90L
+                        )
+                    }
                     activeInRoomGame = launchInRoomGame(
                         roomId = room.id,
                         gameType = gameType,
@@ -12480,9 +12857,26 @@ fun AudioHangoutRoomDialog(
                             Toast.LENGTH_LONG
                         ).show()
                     } else {
-                        // Close Gift Store Dialog IMMEDIATELY on send tap so full-length gift playback starts instantly in view!
+                        // Close Gift Store Dialog IMMEDIATELY & start instant local playback (0ms delay)
                         showGiftStoreDialog = false
                         giftCenterRecipient = null
+                        val localGiftEventId = "local_${UUID.randomUUID()}"
+                        lastPlayedGiftEventId = localGiftEventId
+                        activeGiftEvent = GiftEvent(
+                            id = localGiftEventId,
+                            roomId = room.id,
+                            senderId = currentUser.uid,
+                            senderName = currentUser.name,
+                            senderPhoto = currentUser.photo,
+                            giftId = giftItem.id,
+                            giftName = giftItem.name,
+                            giftEmoji = giftItem.emoji,
+                            cost = giftItem.cost,
+                            animationType = giftItem.animationType,
+                            timestamp = System.currentTimeMillis(),
+                            targetUserName = selectedRecipientName.ifBlank { room.hostName },
+                            drawableResId = giftItem.thumbnailResId
+                        )
                         GiftTransactionService.sendGift(
                             roomId = room.id,
                             giftId = giftItem.id,
@@ -12491,8 +12885,8 @@ fun AudioHangoutRoomDialog(
                             fromBackpack = false
                         ).addOnSuccessListener { result ->
                             userDiamonds = result.senderDiamonds ?: userDiamonds.toLong()
-                            if (activeGiftEvent?.id != result.event.id) {
-                                lastPlayedGiftEventId = result.event.id
+                            lastPlayedGiftEventId = result.event.id
+                            if (activeGiftEvent == null) {
                                 activeGiftEvent = result.event
                             }
                             if (isIntimacyGift) {
@@ -12527,6 +12921,31 @@ fun AudioHangoutRoomDialog(
                                     category = room.category,
                                     xpDelta = giftItem.cost
                                 )
+                                if (room.isFamilyRoom) {
+                                    FamilyLevelEngine.recordFamilyActionXp(
+                                        db = db,
+                                        roomId = room.id,
+                                        uid = currentUser.uid,
+                                        name = currentUser.name.ifBlank { "Supporter" },
+                                        photoUrl = currentUser.photo,
+                                        actionKey = if (room.isPkActive) "family_pk_gifts" else "diamond_gifts",
+                                        xpDelta = if (room.isPkActive) 135L else (giftItem.cost / 2L).coerceAtLeast(45L),
+                                        giftSentDelta = giftItem.cost
+                                    )
+                                    if (recipientUid.isNotBlank() && recipientUid != currentUser.uid) {
+                                        val recProfile = allProfiles.firstOrNull { it.uid == recipientUid }
+                                        FamilyLevelEngine.recordFamilyActionXp(
+                                            db = db,
+                                            roomId = room.id,
+                                            uid = recipientUid,
+                                            name = recProfile?.name?.ifBlank { "Member" } ?: "Member",
+                                            photoUrl = recProfile?.photo ?: "",
+                                            actionKey = "diamond_gifts",
+                                            xpDelta = (giftItem.cost / 4L).coerceAtLeast(15L),
+                                            giftReceiveDelta = giftItem.cost
+                                        )
+                                    }
+                                }
                                 db.collection("rooms").document(room.id)
                                     .collection("event_leaderboard").document(currentUser.uid)
                                     .set(
@@ -12574,6 +12993,9 @@ fun AudioHangoutRoomDialog(
                             showGiftStoreDialog = false
                             giftCenterRecipient = null
                         }.addOnFailureListener { error ->
+                            if (activeGiftEvent?.id == localGiftEventId) {
+                                activeGiftEvent = null
+                            }
                             Log.e("AudioHangoutRoom", "Gift transaction failed.", error)
                             Toast.makeText(context, error.localizedMessage ?: "Could not send gift.", Toast.LENGTH_LONG).show()
                         }
@@ -12622,6 +13044,31 @@ fun AudioHangoutRoomDialog(
                                     category = room.category,
                                     xpDelta = giftItem.cost
                                 )
+                                if (room.isFamilyRoom) {
+                                    FamilyLevelEngine.recordFamilyActionXp(
+                                        db = db,
+                                        roomId = room.id,
+                                        uid = currentUser.uid,
+                                        name = currentUser.name.ifBlank { "Supporter" },
+                                        photoUrl = currentUser.photo,
+                                        actionKey = if (room.isPkActive) "family_pk_gifts" else "diamond_gifts",
+                                        xpDelta = if (room.isPkActive) 135L else (giftItem.cost / 2L).coerceAtLeast(45L),
+                                        giftSentDelta = giftItem.cost
+                                    )
+                                    effectiveRecipients.filter { it.isNotBlank() && it != currentUser.uid }.forEach { recUid ->
+                                        val recProfile = allProfiles.firstOrNull { it.uid == recUid }
+                                        FamilyLevelEngine.recordFamilyActionXp(
+                                            db = db,
+                                            roomId = room.id,
+                                            uid = recUid,
+                                            name = recProfile?.name?.ifBlank { "Member" } ?: "Member",
+                                            photoUrl = recProfile?.photo ?: "",
+                                            actionKey = "diamond_gifts",
+                                            xpDelta = (giftItem.cost / 4L).coerceAtLeast(15L),
+                                            giftReceiveDelta = giftItem.cost
+                                        )
+                                    }
+                                }
                                 db.collection("rooms").document(room.id)
                                     .collection("event_leaderboard").document(currentUser.uid)
                                     .set(
@@ -12962,8 +13409,8 @@ fun SyncedBrightInRoomInboxDialog(
                 if (error != null) return@addSnapshotListener
                 if (snapshot != null) {
                     val list = snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(MatchItem::class.java)?.copy(matchId = doc.id)
-                    }.sortedByDescending { it.timestamp }
+                        parseMatchFromDoc(doc)
+                    }.sortedByDescending { maxOf(it.lastMessageTimestamp, it.timestamp) }
                     matches.clear()
                     matches.addAll(list)
                 }
@@ -13124,8 +13571,8 @@ fun InRoomInboxDialog(
                 if (error != null) return@addSnapshotListener
                 if (snapshot != null) {
                     val list = snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(MatchItem::class.java)?.copy(matchId = doc.id)
-                    }.sortedByDescending { it.timestamp }
+                        parseMatchFromDoc(doc)
+                    }.sortedByDescending { maxOf(it.lastMessageTimestamp, it.timestamp) }
                     matches.clear()
                     matches.addAll(list)
                 }
@@ -13859,16 +14306,48 @@ fun CategorySubRoomCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // 3. RIGHT: 18-20 Line Slender Equalizer Wave + Live Viewers Count (Matching Reference Image 1)
+            // 3. RIGHT: Long Stylish Glossy Colorful Equalizer + Live Viewers Count
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.Center
             ) {
-                MusicVisualizerWave(
-                    isPlaying = room.isHostLive,
-                    modifier = Modifier.height(20.dp),
-                    barCount = 18
-                )
+                Box(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFF1E1B4B).copy(alpha = 0.72f),
+                                    Color(0xFF311042).copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                        .border(
+                            0.8.dp,
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF00E5FF).copy(alpha = 0.7f), Color(0xFFEC4899).copy(alpha = 0.7f))
+                            ),
+                            RoundedCornerShape(10.dp)
+                        )
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (room.isHostLive) {
+                        DenseGalaAudioEqualizer(
+                            modifier = Modifier.fillMaxSize(),
+                            barCount = 26,
+                            styleTheme = "event_theme_cyber_neon"
+                        )
+                    } else {
+                        MusicVisualizerWave(
+                            isPlaying = false,
+                            modifier = Modifier.fillMaxWidth().height(16.dp),
+                            barCount = 22
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(5.dp))
 
@@ -13942,15 +14421,14 @@ fun CategoryHubLobbyDialog(
             }
 
             if (category.id == "video_stream") {
-                // In Video Stream: ONLY real video rooms!
-                val isVideo = (r.category == "video_stream" || r.roomType == "video" || r.roomType == "video_pk" || r.isVideoRoom) && r.roomType != "audio"
-                return isVideo
+                // In Video Stream: ONLY real video_stream category rooms!
+                return r.category == "video_stream" && r.roomType != "audio"
             } else if (category.id == "voice_party" || category.id == "party_rooms") {
                 // In Voice Party: show user's own existing audio room + all available online audio rooms!
                 return r.category != "video_stream" && r.roomType != "video" && r.roomType != "video_pk" && !r.isVideoRoom
             } else {
-                // In Audio categories: ONLY rooms of this category in audio mode!
-                return r.category == category.id && r.roomType != "video" && r.roomType != "video_pk"
+                // In Audio categories (e.g. hindi_romantic, music, etc.): ONLY rooms of this category in audio mode!
+                return r.category == category.id && r.category != "video_stream" && r.roomType != "video" && r.roomType != "video_pk" && !r.isVideoRoom
             }
         }
         allRooms.filter { matchesCategory(it) }.forEach { map[it.id] = it }
@@ -15057,6 +15535,7 @@ fun MicSeatView(
     categorySeatLabel: String = "Mic",
     useObsidianSofa: Boolean = false,
     sofaDrawableRes: Int = 0,
+    compactFiveCol: Boolean = false,
     onClick: () -> Unit,
     onProfileClick: (() -> Unit)? = null
 ) {
@@ -15092,11 +15571,13 @@ fun MicSeatView(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(if (hasSofaBg) 78.dp else 68.dp)
+            .width(if (compactFiveCol) 66.dp else if (hasSofaBg) 78.dp else 68.dp)
             .clickable { onClick() }
             .padding(vertical = 1.dp)
     ) {
-        val seatBoxSize = if (hasSofaBg) {
+        val seatBoxSize = if (compactFiveCol) {
+            54.dp
+        } else if (hasSofaBg) {
             if (shouldShowFrame) 70.dp else 66.dp
         } else {
             if (shouldShowFrame) 54.dp else 44.dp
@@ -15139,7 +15620,7 @@ fun MicSeatView(
                 FlowingAvatarFrame(
                     photoUrl = seat.photo.ifEmpty { "https://images.unsplash.com/photo-1534528741775-53994a69daeb" },
                     frameId = seatFrameId,
-                    avatarSize = if (hasSofaBg) 32.dp else 38.dp,
+                    avatarSize = if (compactFiveCol) 26.dp else if (hasSofaBg) 32.dp else 38.dp,
                     isSpeaking = isSpeaking,
                     vipLevel = seatVipLvl,
                     showAnimation = true,
@@ -15299,8 +15780,21 @@ fun MicSeatView(
 
         // Label / Subtitle
         if (seat.uid.isNotEmpty()) {
-            val occupantName = seatOccupantProfile?.name?.takeIf { it.isNotBlank() }
-                ?: seat.name.takeIf { it.isNotBlank() }
+            var liveFetchedName by remember(seat.uid) { mutableStateOf("") }
+            LaunchedEffect(seat.uid, seatOccupantProfile?.name, seat.name) {
+                val cur = seatOccupantProfile?.name?.takeIf { it.isNotBlank() } ?: seat.name.takeIf { it.isNotBlank() }
+                if (cur.isNullOrBlank() || cur.equals("User", true) || cur.equals("Guest", true)) {
+                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                        .collection("users").document(seat.uid).get()
+                        .addOnSuccessListener { d ->
+                            val resolved = (d.getString("name") ?: d.getString("userName") ?: "").trim()
+                            if (resolved.isNotBlank()) liveFetchedName = resolved
+                        }
+                }
+            }
+            val occupantName = seatOccupantProfile?.name?.takeIf { it.isNotBlank() && !it.equals("User", true) && !it.equals("Guest", true) }
+                ?: liveFetchedName.takeIf { it.isNotBlank() }
+                ?: seat.name.takeIf { it.isNotBlank() && !it.equals("User", true) && !it.equals("Guest", true) }
                 ?: (if (seat.seatIndex == 0) "Host" else "Speaker")
             Text(
                 text = occupantName,
@@ -15324,13 +15818,10 @@ fun MicSeatView(
             )
             if (giftTargetRegistry?.isPkActive == true) {
                 val pkDiamonds = giftTargetRegistry.pkParticipantScores[seat.uid] ?: 0L
-                Text(
-                    text = "💎 ${"%,d".format(pkDiamonds)}",
-                    color = BrandGold,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
+                PkSeatGiftEmblemPill(
+                    amount = pkDiamonds,
+                    seatIndex = seat.seatIndex,
+                    modifier = Modifier.padding(top = 1.5.dp)
                 )
             }
             val officialRoleBadge = seatOccupantProfile?.getOfficialRoleBadgeRes()
@@ -15344,7 +15835,15 @@ fun MicSeatView(
                     contentScale = ContentScale.Fit
                 )
             }
-            // Display 3D Equipped Badges under name
+            // Display Blinking Level 1-50 PK Battle Win Badge + 3D Equipped Badges under name
+            val pkWinBadgeLvl = PkBadgeSystem.getPkWinBadgeLevel(seatOccupantProfile)
+            if (pkWinBadgeLvl > 0) {
+                PkBattleWinBadge(
+                    level = pkWinBadgeLvl,
+                    compact = true,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
             val equippedList = seatOccupantProfile?.equippedBadges ?: emptyList()
             if (equippedList.isNotEmpty()) {
                 Row(
@@ -16130,111 +16629,106 @@ fun GiftStoreDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = BrandCard.copy(alpha = 0.98f)),
-            shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.5.dp, BrandGold.copy(alpha = 0.6f)),
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .heightIn(max = 620.dp)
-                .padding(vertical = 10.dp)
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onDismiss() },
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Column(
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF12101A)),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(14.dp)
+                    .height(430.dp)
+                    .navigationBarsPadding()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
             ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("🎁", fontSize = 20.sp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "🎁 Luxury Gift Store",
-                            color = Color.White,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Diamond balance chip
+                    // Row 1: Top Balance Row (Authentic Purple Gem + Balance > ... Close)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(0xFF2B1D0E))
-                                .border(1.dp, BrandGold, RoundedCornerShape(50))
                                 .clickable { selectedTab = 3 }
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("💎", fontSize = 12.sp)
-                            Spacer(modifier = Modifier.width(4.dp))
+                            PurpleGemIcon(size = 14.dp)
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "$currentDiamonds",
-                                color = BrandGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                text = "%,d >".format(currentDiamonds),
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(8.dp))
-
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         ) {
                             Icon(
                                 Icons.Default.Close,
                                 contentDescription = "Close",
-                                tint = Color.LightGray,
-                                modifier = Modifier.size(20.dp)
+                                tint = Color(0xFF94A3B8),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
 
-                // Navigation Tabs (5 Tabs with horizontal scroll)
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val tabs = listOf("🎁 3D Gifts", "🎒 Backpack", "🎬 Video Gifts", "💎 Recharge")
-                    items(tabs.size) { index ->
-                        val title = tabs[index]
-                        val isSelected = selectedTab == index
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (isSelected) Brush.horizontalGradient(listOf(BrandCoral, BrandOrange))
-                                    else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                    // Row 2: Underline Category Tabs (Exact Screenshot Structure)
+                    val tabs = listOf(0 to "3D Gifts", 2 to "Video Gifts", 1 to "Backpack", 3 to "Recharge")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        tabs.forEach { (tabIdx, title) ->
+                            val isSelected = selectedTab == tabIdx
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clickable { selectedTab = tabIdx }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = title,
+                                    color = if (isSelected) Color.White else Color(0xFF94A3B8),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                 )
-                                .clickable { selectedTab = index }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = title,
-                                color = if (isSelected) Color.White else Color.Gray,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(18.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (isSelected) Color.White else Color.Transparent)
+                                )
+                            }
                         }
                     }
-                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -16285,6 +16779,7 @@ fun GiftStoreDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -16613,129 +17108,170 @@ private fun VideoGiftsSection(
             )
         }
 
-        // ROW 2: Balance Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1E1528))
-                .border(1.dp, BrandGold.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("💎", fontSize = 13.sp)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "%,d Diamonds".format(currentDiamonds),
-                    color = BrandGold,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-            Text(
-                text = "+ Recharge",
-                color = BrandCoral,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable { onGoToRecharge() }
-            )
-        }
-
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(listOf("romantic" to "❤️ हिंदी रोमांटिक", "3d" to "✨ 3D Gifts", "intimacy" to "💞 Intimacy Gifts")) { (category, label) ->
-                FilterChip(
-                    selected = selectedCategory == category,
-                    onClick = { selectedCategory = category },
-                    label = { Text(label, fontSize = 11.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = BrandGold,
-                        selectedLabelColor = BrandDark
+            items(listOf("romantic" to "हिंदी रोमांटिक", "3d" to "3D Gifts", "intimacy" to "Intimacy")) { (category, label) ->
+                val isCatSelected = selectedCategory == category
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isCatSelected) Color(0xFF2B2738) else Color.Transparent)
+                        .clickable { selectedCategory = category }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isCatSelected) Color.White else Color(0xFF94A3B8),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isCatSelected) FontWeight.Bold else FontWeight.Medium
                     )
-                )
+                }
             }
         }
 
-        // ROW 3: Compact 3-Column Grid of Video Gifts (with selection highlight!)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(bottom = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        // ROW 3: 2x4 Paged Swipeable Carousel (8 gifts per page, Exact Screenshot Structure)
+        val giftPages = remember(visibleGifts) { visibleGifts.chunked(8) }
+        val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { giftPages.size.coerceAtLeast(1) })
+        LaunchedEffect(selectedCategory) {
+            if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
+        }
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-        ) {
-            items(visibleGifts) { gift ->
-                val canBuy = currentDiamonds >= gift.cost
-                val isSelected = selectedGift.id == gift.id
-
-                CompactVideoGiftThumbnailBox(
-                    gift = gift,
-                    canAfford = canBuy,
-                    isSelected = isSelected,
-                    onClick = {
-                        selectedGift = gift
+        ) { pageIdx ->
+            val pageGifts = giftPages.getOrNull(pageIdx).orEmpty()
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                for (rowIdx in 0 until 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (colIdx in 0 until 4) {
+                            val itemIdx = rowIdx * 4 + colIdx
+                            val gift = pageGifts.getOrNull(itemIdx)
+                            if (gift != null) {
+                                val canBuy = currentDiamonds >= gift.cost
+                                val isSelected = selectedGift.id == gift.id
+                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    CompactVideoGiftThumbnailBox(
+                                        gift = gift,
+                                        canAfford = canBuy,
+                                        isSelected = isSelected,
+                                        onClick = { selectedGift = gift },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
-                )
+                }
             }
         }
 
-        // ROW 4: BOTTOM SEND ACTION BAR
+        // Page indicator bars
+        if (giftPages.size > 1) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(giftPages.size) { idx ->
+                    val active = pagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 3.dp)
+                            .width(if (active) 16.dp else 6.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (active) Color.White else Color.White.copy(alpha = 0.25f))
+                    )
+                }
+            }
+        }
+
+        // ROW 4: BOTTOM SEND ACTION BAR (Recipient Pill on Left + Purple Send Button on Right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF1B1325))
-                .border(1.dp, BrandGold.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(top = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF201D2B))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
                 Text(
-                    text = "Selected: ${selectedGift.name}",
+                    text = "🎯 ${fixedGiftRecipient?.name ?: selectedTargetName}",
                     color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Cost: %,d 💎 • To: ${fixedGiftRecipient?.name ?: selectedTargetName}".format(selectedGift.cost),
-                    color = BrandGold,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Button(
-                onClick = {
-                    if (canAfford) {
-                        val targetSeat = occupiedSeats.firstOrNull { it.seatIndex == selectedTargetSeatIndex }
-                        onSendGift(
-                            selectedGift,
-                            fixedGiftRecipient?.uid ?: targetSeat?.uid.orEmpty(),
-                            fixedGiftRecipient?.name ?: targetSeat?.name ?: selectedTargetName
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp))
+                        .background(Color(0xFF201D2B))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    PurpleGemIcon(size = 11.dp)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "%,d".format(selectedGift.cost),
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(topEnd = 50.dp, bottomEnd = 50.dp))
+                        .background(
+                            if (canAfford) Brush.horizontalGradient(listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)))
+                            else Brush.horizontalGradient(listOf(Color(0xFF4B5563), Color(0xFF374151)))
                         )
-                    } else {
-                        onGoToRecharge()
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (canAfford) BrandCoral else Color(0xFF55382A)
-                ),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = if (canAfford) "SEND 🎁" else "+ Recharge",
-                    color = Color.White,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                        .clickable {
+                            if (canAfford) {
+                                val targetSeat = occupiedSeats.firstOrNull { it.seatIndex == selectedTargetSeatIndex }
+                                onSendGift(
+                                    selectedGift,
+                                    fixedGiftRecipient?.uid ?: targetSeat?.uid.orEmpty(),
+                                    fixedGiftRecipient?.name ?: targetSeat?.name ?: selectedTargetName
+                                )
+                            } else {
+                                onGoToRecharge()
+                            }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (canAfford) "Send" else "Recharge",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
         }
     }
@@ -16766,10 +17302,15 @@ private class GiftVideoTextureView(
         player = mediaPlayer
         try {
             mediaPlayer.setSurface(surface)
-            mediaPlayer.setDataSource(
-                context,
-                Uri.parse("android.resource://${context.packageName}/$rawResId")
+            mediaPlayer.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build()
             )
+            val afd = context.resources.openRawResourceFd(rawResId)
+            mediaPlayer.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            afd.close()
             mediaPlayer.setOnPreparedListener { it.start() }
             mediaPlayer.setOnCompletionListener {
                 releasePlayback()
@@ -16783,13 +17324,7 @@ private class GiftVideoTextureView(
                 true
             }
             mediaPlayer.prepareAsync()
-        } catch (error: java.io.IOException) {
-            handlePlaybackFailure(error)
-        } catch (error: IllegalArgumentException) {
-            handlePlaybackFailure(error)
-        } catch (error: IllegalStateException) {
-            handlePlaybackFailure(error)
-        } catch (error: SecurityException) {
+        } catch (error: Exception) {
             handlePlaybackFailure(error)
         }
     }
@@ -17031,12 +17566,12 @@ fun FullScreenGiftAnimationOverlay(
                                 .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                                 .drawWithContent {
                                     drawContent()
-                                    // Top 10% & Bottom 10% fully transparent fade; Middle 80% crisp 90% opaque vivid HD video!
+                                    // Top 10% & Bottom 10% transparent fade for buttons; Middle 80% 100% opaque original HD video!
                                     drawRect(
                                         brush = Brush.verticalGradient(
                                             0.00f to Color.Transparent,
-                                            0.10f to Color.Black.copy(alpha = 0.90f),
-                                            0.90f to Color.Black.copy(alpha = 0.90f),
+                                            0.10f to Color.Black,
+                                            0.90f to Color.Black,
                                             1.00f to Color.Transparent
                                         ),
                                         blendMode = BlendMode.DstIn
@@ -17540,6 +18075,10 @@ fun InviteFollowersDialog(
                         }
                         isSending = true
                         var sentCount = 0
+                        val nowMs = System.currentTimeMillis()
+                        val inviteTitle = room.title.ifBlank { room.roomName.ifBlank { "Voice Hangout Room" } }
+                        val inviteTag = room.category.ifBlank { "Chat" }
+                        val inviteIsVideo = room.isVideoRoom || room.roomType == "video" || room.roomType == "video_pk"
                         for (targetUid in selectedUids) {
                             val notifId = UUID.randomUUID().toString()
                             val notif = NotificationItem(
@@ -17549,19 +18088,54 @@ fun InviteFollowersDialog(
                                 senderName = currentUser.name,
                                 senderPhoto = currentUser.photo,
                                 title = "🎙️ Room Invite from ${currentUser.name}",
-                                message = "${currentUser.name} invited you to join '${room.title}'! Tap to join.",
+                                message = "${currentUser.name} invited you to join '$inviteTitle'! Tap to join.",
                                 type = "room_invite",
-                                timestamp = System.currentTimeMillis(),
+                                timestamp = nowMs,
                                 isRead = false,
                                 roomId = room.id
                             )
                             db.collection("users").document(targetUid)
                                 .collection("notifications").document(notifId).set(notif)
                             db.collection("notifications").document(notifId).set(notif)
+
+                            // Also deliver real-time Room Invitation Card directly into the friend's Private Chat Inbox
+                            val matchId = listOf(currentUser.uid, targetUid).sorted().joinToString("_")
+                            val inviteMsg = ChatMessage(
+                                senderId = currentUser.uid,
+                                text = "🎙️ Invite you to chat: $inviteTitle",
+                                timestamp = nowMs,
+                                type = "room_invite",
+                                mediaUrl = room.banner_image_url.ifBlank { room.hostPhotoUrl.ifBlank { currentUser.photo } },
+                                vipLevel = currentUser.getVipLevel(),
+                                isFounder = currentUser.isFounder(),
+                                inviteRoomId = room.id,
+                                inviteRoomName = inviteTitle,
+                                inviteRoomTag = inviteTag,
+                                inviteIsVideo = inviteIsVideo
+                            )
+                            val matchRef = db.collection("matches").document(matchId)
+                            matchRef.set(
+                                mapOf(
+                                    "matchId" to matchId,
+                                    "users" to listOf(currentUser.uid, targetUid),
+                                    "lastMessage" to "🎙️ Room Invite: $inviteTitle",
+                                    "lastSenderId" to currentUser.uid,
+                                    "lastMessageTimestamp" to nowMs,
+                                    "timestamp" to nowMs,
+                                    "isUnlocked" to true
+                                ),
+                                com.google.firebase.firestore.SetOptions.merge()
+                            ).addOnSuccessListener {
+                                matchRef.update(
+                                    "unreadCounts.$targetUid", com.google.firebase.firestore.FieldValue.increment(1L),
+                                    "unreadCounts.${currentUser.uid}", 0L
+                                )
+                            }
+                            matchRef.collection("messages").add(inviteMsg)
                             sentCount++
                         }
                         isSending = false
-                        Toast.makeText(context, "✅ Room invitations sent to $sentCount friends! 🚀", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "✅ Room invitations sent to $sentCount friends' Inbox!", Toast.LENGTH_SHORT).show()
                         onDismiss()
                     },
                     enabled = !isSending && selectedUids.isNotEmpty(),
@@ -17830,6 +18404,75 @@ fun ReportUserDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun InRoomInboxAlertPopup(
+    messageText: String,
+    unreadCount: Int,
+    onOpenInbox: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LaunchedEffect(messageText, unreadCount) {
+        delay(6000L)
+        onDismiss()
+    }
+    Surface(
+        color = Color(0xF018122B),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.5.dp, Color(0xFFFF3B5C)),
+        shadowElevation = 10.dp,
+        modifier = modifier
+            .widthIn(min = 165.dp, max = 235.dp)
+            .clickable { onOpenInbox() }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFFF3B5C)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (unreadCount > 99) "99+" else "$unreadCount",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "New Inbox Message",
+                    color = Color(0xFFFF6B81),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = messageText,
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Dismiss",
+                tint = Color.White.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable { onDismiss() }
+            )
         }
     }
 }

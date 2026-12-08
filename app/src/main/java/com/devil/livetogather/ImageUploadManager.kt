@@ -91,25 +91,41 @@ object ImageUploadManager {
     }
 
     suspend fun uploadMomentMedia(context: Context, uri: Uri): String? {
-        val contentType = context.contentResolver.getType(uri) ?: return null
+        val rawType = context.contentResolver.getType(uri)
+        val uriStr = uri.toString().lowercase()
+        val contentType = rawType ?: when {
+            uriStr.endsWith(".jpg") || uriStr.endsWith(".jpeg") || uriStr.endsWith(".png") || uriStr.endsWith(".webp") -> "image/jpeg"
+            else -> "video/mp4"
+        }
         if (contentType.startsWith("image/")) {
             return uploadImage(context, uri, "moments")
         }
-        if (!contentType.startsWith("video/")) return null
+        if (!contentType.startsWith("video/") && !uriStr.contains("video")) return null
 
         val extension = when (contentType.substringAfter('/').lowercase()) {
             "quicktime" -> "mov"
             "x-matroska" -> "mkv"
             "webm" -> "webm"
+            "3gpp" -> "3gp"
             else -> "mp4"
         }
         val storageRef = FirebaseStorage.getInstance().reference
             .child("moments/${UUID.randomUUID()}.$extension")
-        storageRef.putFile(
-            uri,
-            StorageMetadata.Builder().setContentType(contentType).build()
-        ).await()
-        return storageRef.downloadUrl.await().toString()
+        val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        return try {
+            try {
+                storageRef.putFile(uri, metadata).await()
+            } catch (putFileErr: Exception) {
+                Log.w(TAG, "putFile failed (${putFileErr.message}), falling back to putStream")
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    storageRef.putStream(stream, metadata).await()
+                } ?: throw putFileErr
+            }
+            storageRef.downloadUrl.await().toString()
+        } catch (e: Exception) {
+            Log.e(TAG, "Reel video upload failed: ${e.message}", e)
+            null
+        }
     }
 
     private suspend fun uploadToStorageRef(storageRef: StorageReference, bytes: ByteArray): String? = suspendCoroutine { continuation ->

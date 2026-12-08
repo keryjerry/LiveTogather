@@ -73,7 +73,8 @@ fun SocialConnectionsDialog(
                 if (snapshot != null) {
                     val list = snapshot.documents.map { doc ->
                         val uId = doc.getString("hostUid") ?: doc.getString("uid") ?: doc.id
-                        val name = doc.getString("hostName") ?: doc.getString("name") ?: "User"
+                        val rawName = doc.getString("hostName") ?: doc.getString("name") ?: ""
+                        val name = rawName.ifBlank { "Member" }
                         val photo = doc.getString("hostPhoto") ?: doc.getString("photo") ?: ""
                         val time = doc.getLong("timestamp") ?: 0L
                         SocialUserItem(uid = uId, name = name, photo = photo, timestamp = time, isFollowing = true)
@@ -90,7 +91,8 @@ fun SocialConnectionsDialog(
                 if (snapshot != null) {
                     val list = snapshot.documents.map { doc ->
                         val uId = doc.getString("uid") ?: doc.id
-                        val name = doc.getString("name") ?: "User"
+                        val rawName = doc.getString("name") ?: ""
+                        val name = rawName.ifBlank { "Member" }
                         val photo = doc.getString("photo") ?: ""
                         val time = doc.getLong("timestamp") ?: 0L
                         SocialUserItem(uid = uId, name = name, photo = photo, timestamp = time, isFollowing = false)

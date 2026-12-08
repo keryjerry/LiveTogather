@@ -12,6 +12,29 @@ class LiveTogatherFirebaseMessagingService : FirebaseMessagingService() {
         Log.d(TAG, "FCM Message received from: " + remoteMessage.from)
 
         val data = remoteMessage.data
+        val msgType = data["type"].orEmpty()
+
+        if (msgType == "PRIVATE_CALL_INCOMING") {
+            val callIntent = android.content.Intent(applicationContext, IncomingCallService::class.java).apply {
+                putExtra(IncomingCallService.EXTRA_CALL_ID, data["callId"].orEmpty())
+                putExtra(IncomingCallService.EXTRA_CHANNEL_NAME, data["channelName"].orEmpty())
+                putExtra(IncomingCallService.EXTRA_CALLER_UID, data["callerUid"].orEmpty())
+                putExtra(IncomingCallService.EXTRA_CALLER_NAME, data["callerName"].orEmpty())
+                putExtra(IncomingCallService.EXTRA_CALLER_PHOTO, data["callerPhoto"].orEmpty())
+                putExtra(IncomingCallService.EXTRA_RECEIVER_UID, data["receiverUid"].orEmpty())
+            }
+            androidx.core.content.ContextCompat.startForegroundService(applicationContext, callIntent)
+            return
+        }
+
+        if (msgType == "PRIVATE_CALL_CANCEL") {
+            val stopIntent = android.content.Intent(applicationContext, IncomingCallService::class.java).apply {
+                action = IncomingCallService.ACTION_STOP_RINGING
+            }
+            applicationContext.startService(stopIntent)
+            return
+        }
+
         val roomId = data["roomId"] ?: data["room_id"] ?: ""
         val senderId = data["senderId"] ?: data["sender_id"] ?: data["chatUserId"] ?: data["partnerUid"] ?: ""
 

@@ -247,6 +247,7 @@ fun RoomInvitationChatCard(
     roomId: String,
     isMe: Boolean,
     timeStr: String,
+    roomThumbnailUrl: String = "",
     onJoinClick: () -> Unit
 ) {
     Row(
@@ -259,8 +260,10 @@ fun RoomInvitationChatCard(
             color = Color.White,
             shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.2.dp, Color(0xFFDBEAFE)),
-            shadowElevation = 4.dp,
-            modifier = Modifier.widthIn(max = 275.dp)
+            shadowElevation = 5.dp,
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .clickable { onJoinClick() }
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
@@ -274,20 +277,38 @@ fun RoomInvitationChatCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    // Square Room Thumbnail Box with Live Equalizer Overlay
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(56.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(Color(0xFF3B82F6), Color(0xFF7C3AED))
                                 )
-                            ),
+                            )
+                            .border(1.dp, Color(0xFF93C5FD), RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
+                        if (roomThumbnailUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = roomThumbnailUrl,
+                                contentDescription = roomName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.25f))
+                            )
+                        }
                         DenseGalaAudioEqualizer(
-                            modifier = Modifier.size(28.dp),
-                            barCount = 8,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 4.dp)
+                                .size(width = 34.dp, height = 14.dp),
+                            barCount = 10,
                             styleTheme = "event_theme_cyber_neon"
                         )
                     }
@@ -356,6 +377,110 @@ fun RoomInvitationChatCard(
 }
 
 @Composable
+fun RealisticHdHeartIcon(
+    modifier: Modifier = Modifier,
+    glowAlpha: Float = 0.45f
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        fun buildHeartPath(scaleFactor: Float, offsetY: Float = 0f): Path {
+            val cx = w / 2f
+            val cy = h / 2f + offsetY
+            val sx = w * scaleFactor
+            val sy = h * scaleFactor
+            val left = cx - sx / 2f
+            val top = cy - sy / 2f
+            return Path().apply {
+                moveTo(cx, top + sy * 0.28f)
+                cubicTo(
+                    left + sx * 0.38f, top - sy * 0.04f,
+                    left, top + sy * 0.08f,
+                    left, top + sy * 0.36f
+                )
+                cubicTo(
+                    left, top + sy * 0.62f,
+                    cx - sx * 0.14f, top + sy * 0.80f,
+                    cx, top + sy * 0.94f
+                )
+                cubicTo(
+                    cx + sx * 0.14f, top + sy * 0.80f,
+                    left + sx, top + sy * 0.62f,
+                    left + sx, top + sy * 0.36f
+                )
+                cubicTo(
+                    left + sx, top + sy * 0.08f,
+                    left + sx * 0.62f, top - sy * 0.04f,
+                    cx, top + sy * 0.28f
+                )
+                close()
+            }
+        }
+
+        // Outer soft luminous halo
+        drawPath(
+            path = buildHeartPath(1.02f, offsetY = h * 0.03f),
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFF2E79).copy(alpha = glowAlpha),
+                    Color(0xFFEC4899).copy(alpha = glowAlpha * 0.35f),
+                    Color.Transparent
+                ),
+                center = Offset(w / 2f, h * 0.52f),
+                radius = w * 0.65f
+            )
+        )
+
+        // Main 3D glossy heart body
+        val heartPath = buildHeartPath(0.88f)
+        drawPath(
+            path = heartPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFFF85B3),
+                    Color(0xFFFF2E79),
+                    Color(0xFFBE185D),
+                    Color(0xFF831843)
+                ),
+                start = Offset(w * 0.2f, h * 0.12f),
+                end = Offset(w * 0.85f, h * 0.92f)
+            )
+        )
+
+        // Subtle crisp rim highlight
+        drawPath(
+            path = heartPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.78f),
+                    Color(0xFFFFB6D5).copy(alpha = 0.35f),
+                    Color(0xFF9D174D).copy(alpha = 0.5f)
+                ),
+                start = Offset(0f, 0f),
+                end = Offset(w, h)
+            ),
+            style = Stroke(width = (w * 0.035f).coerceAtLeast(1.4f))
+        )
+
+        // Specular glossy reflection on upper-left lobe
+        val highlightPath = Path().apply {
+            moveTo(w * 0.22f, h * 0.34f)
+            cubicTo(
+                w * 0.21f, h * 0.22f,
+                w * 0.31f, h * 0.19f,
+                w * 0.38f, h * 0.24f
+            )
+        }
+        drawPath(
+            path = highlightPath,
+            color = Color.White.copy(alpha = 0.82f),
+            style = Stroke(width = (w * 0.065f).coerceAtLeast(2.0f), cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
 fun FloatingIntimacyHeartBadge(
     intimacyLevel: Int,
     onClick: () -> Unit,
@@ -372,25 +497,43 @@ fun FloatingIntimacyHeartBadge(
         label = "scale"
     )
     Surface(
-        color = Color.White.copy(alpha = 0.95f),
-        shape = RoundedCornerShape(22.dp),
-        border = BorderStroke(1.2.dp, Color(0xFFFF80AB)),
-        shadowElevation = 6.dp,
+        color = Color(0xFF1F122B).copy(alpha = 0.86f),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(
+            1.4.dp,
+            Brush.linearGradient(
+                listOf(Color(0xFFFF80AB), Color(0xFFEC4899), Color(0xFFA855F7))
+            )
+        ),
+        shadowElevation = 10.dp,
         modifier = modifier
             .scale(scale)
             .clickable { onClick() }
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Box(
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.Transparent,
+                            Color(0xFFEC4899).copy(alpha = 0.16f)
+                        )
+                    )
+                )
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Text("💗", fontSize = 20.sp)
-            Text(
-                text = "$intimacyLevel",
-                color = Color(0xFFEC4899),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Black
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                RealisticHdHeartIcon(modifier = Modifier.size(30.dp), glowAlpha = 0.75f)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Lv.$intimacyLevel",
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
         }
     }
 }
@@ -421,10 +564,11 @@ fun IntimacyCenterDialog(
             .addSnapshotListener { snap, _ ->
                 if (snap != null && snap.exists()) {
                     val xp = snap.getLong("intimacyXp") ?: 0L
-                    val lvl = maxOf(
-                        (snap.getLong("intimacyLevel") ?: 1L).toInt(),
-                        IntimacyXpEngine.calculateLevelFromXp(xp)
-                    )
+                    val lvl = IntimacyXpEngine.calculateLevelFromXp(xp)
+                    val storedLvl = (snap.getLong("intimacyLevel") ?: 1L).toInt()
+                    if (storedLvl != lvl) {
+                        db.collection("matches").document(matchId).update("intimacyLevel", lvl)
+                    }
                     intimacyXp = xp
                     intimacyLevel = lvl
                     val savedDay = snap.getString("intimacyTaskDate") ?: ""
@@ -503,36 +647,79 @@ fun IntimacyCenterDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Dual Avatars + Heartbeat Line + Central Level Heart
+                // Dual Avatars + HD Glowing ECG Heartbeat Connector + Central 3D Glossy Heart
+                val ecgPulse = rememberInfiniteTransition(label = "intimacy_ecg_pulse")
+                val ecgGlowAlpha by ecgPulse.animateFloat(
+                    initialValue = 0.35f,
+                    targetValue = 0.85f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(950, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "ecg_glow"
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(84.dp),
+                        .height(94.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(
                         modifier = Modifier
-                            .fillMaxWidth(0.75f)
-                            .height(40.dp)
+                            .fillMaxWidth(0.76f)
+                            .height(52.dp)
                     ) {
                         val midY = size.height / 2f
                         val w = size.width
                         val path = Path().apply {
                             moveTo(0f, midY)
+                            lineTo(w * 0.16f, midY)
+                            quadraticTo(w * 0.19f, midY - 4f, w * 0.22f, midY)
                             lineTo(w * 0.25f, midY)
-                            lineTo(w * 0.32f, midY - 14f)
-                            lineTo(w * 0.38f, midY + 14f)
-                            lineTo(w * 0.44f, midY)
-                            lineTo(w * 0.56f, midY)
-                            lineTo(w * 0.62f, midY - 14f)
-                            lineTo(w * 0.68f, midY + 14f)
+                            lineTo(w * 0.275f, midY + 7f)
+                            lineTo(w * 0.31f, midY - 22f)
+                            lineTo(w * 0.345f, midY + 18f)
+                            lineTo(w * 0.375f, midY - 5f)
+                            lineTo(w * 0.40f, midY)
+                            lineTo(w * 0.60f, midY)
+                            lineTo(w * 0.625f, midY - 5f)
+                            lineTo(w * 0.655f, midY + 18f)
+                            lineTo(w * 0.69f, midY - 22f)
+                            lineTo(w * 0.725f, midY + 7f)
                             lineTo(w * 0.75f, midY)
+                            lineTo(w * 0.78f, midY)
+                            quadraticTo(w * 0.81f, midY - 4f, w * 0.84f, midY)
                             lineTo(w, midY)
                         }
+                        // Outer neon rose glow
                         drawPath(
                             path = path,
-                            color = Color(0xFFFF4081),
-                            style = Stroke(width = 4f, cap = StrokeCap.Round)
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFFF472B6).copy(alpha = ecgGlowAlpha * 0.35f),
+                                    Color(0xFFFF2E79).copy(alpha = ecgGlowAlpha * 0.75f),
+                                    Color(0xFFF472B6).copy(alpha = ecgGlowAlpha * 0.35f)
+                                )
+                            ),
+                            style = Stroke(width = 11f, cap = StrokeCap.Round)
+                        )
+                        // Mid vibrant gradient wave
+                        drawPath(
+                            path = path,
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFFF472B6),
+                                    Color(0xFFFF1E6E),
+                                    Color(0xFFF472B6)
+                                )
+                            ),
+                            style = Stroke(width = 4.2f, cap = StrokeCap.Round)
+                        )
+                        // Crisp bright specular core
+                        drawPath(
+                            path = path,
+                            color = Color(0xFFFFE4F2).copy(alpha = 0.85f),
+                            style = Stroke(width = 1.6f, cap = StrokeCap.Round)
                         )
                     }
 
@@ -545,40 +732,36 @@ fun IntimacyCenterDialog(
                             model = currentUser.photo.ifBlank { "https://images.unsplash.com/photo-1534528741775-53994a69daeb" },
                             contentDescription = currentUser.name,
                             modifier = Modifier
-                                .size(62.dp)
+                                .size(64.dp)
                                 .clip(CircleShape)
-                                .border(2.dp, Color(0xFFEC4899), CircleShape),
+                                .border(2.5.dp, Color(0xFFEC4899), CircleShape),
                             contentScale = ContentScale.Crop
                         )
 
-                        Surface(
-                            color = Color(0xFFFF4081),
-                            shape = CircleShape,
-                            border = BorderStroke(2.dp, Color.White),
-                            shadowElevation = 6.dp,
-                            modifier = Modifier.size(54.dp)
+                        Box(
+                            modifier = Modifier.size(66.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text("💗", fontSize = 16.sp)
-                                Text(
-                                    text = "Lv.$intimacyLevel",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
+                            RealisticHdHeartIcon(
+                                modifier = Modifier.fillMaxSize(),
+                                glowAlpha = ecgGlowAlpha * 0.65f
+                            )
+                            Text(
+                                text = "Lv.$intimacyLevel",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
                         }
 
                         AsyncImage(
                             model = partner.photo.ifBlank { "https://images.unsplash.com/photo-1517841905240-472988babdf9" },
                             contentDescription = partner.name,
                             modifier = Modifier
-                                .size(62.dp)
+                                .size(64.dp)
                                 .clip(CircleShape)
-                                .border(2.dp, Color(0xFFEC4899), CircleShape),
+                                .border(2.5.dp, Color(0xFFEC4899), CircleShape),
                             contentScale = ContentScale.Crop
                         )
                     }

@@ -2,7 +2,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
-const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 
 initializeApp();
@@ -361,6 +361,68 @@ exports.deliverGiftPush = onDocumentCreated(
         error,
       });
       throw error;
+    }
+  }
+);
+
+exports.deliverPrivateCallPush = onDocumentCreated(
+  { document: "private_calls/{callId}", region: "us-central1", retry: false },
+  async (event) => {
+    const call = event.data?.data();
+    if (!call || call.status !== "ringing" || !call.receiverUid) return;
+
+    const userSnapshot = await db.collection("users").doc(call.receiverUid).get();
+    const token = userSnapshot.get("fcmToken");
+    if (typeof token !== "string" || token.length === 0) {
+      logger.warn("Private call push skipped: receiver has no FCM token.", {
+        receiverUid: call.receiverUid,
+        callId: event.params.callId,
+      });
+      return;
+    }
+
+    await getMessaging().send({
+      token,
+      data: {
+        type: "PRIVATE_CALL_INCOMING",
+        callId: call.callId || event.params.callId,
+        channelName: call.channelName || "",
+        callerUid: call.callerUid || "",
+        callerName: call.callerName || "LiveTogather User",
+        callerPhoto: call.callerPhoto || "",
+        receiverUid: call.receiverUid || "",
+      },
+      android: {
+        priority: "high",
+        ttl: 45 * 1000,
+      },
+    });
+  }
+);
+
+exports.deliverPrivateCallCancelPush = onDocumentUpdated(
+  { document: "private_calls/{callId}", region: "us-central1", retry: false },
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!before || !after) return;
+    if (before.status === "ringing" && after.status !== "ringing" && after.receiverUid) {
+      const userSnapshot = await db.collection("users").doc(after.receiverUid).get();
+      const token = userSnapshot.get("fcmToken");
+      if (typeof token !== "string" || token.length === 0) return;
+
+      await getMessaging().send({
+        token,
+        data: {
+          type: "PRIVATE_CALL_CANCEL",
+          callId: after.callId || event.params.callId,
+          status: after.status || "ended",
+        },
+        android: {
+          priority: "high",
+          ttl: 30 * 1000,
+        },
+      });
     }
   }
 );

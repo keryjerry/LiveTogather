@@ -306,6 +306,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("OPEN_INBOX", false) == true) {
             pendingDeepLinkOpenInbox.value = true
         }
+        extractAcceptedCall(intent)?.let { pendingAcceptedPrivateCall.value = it }
         setContent {
             LiveTogatherApp(
                 initialRoomId = initialDeepLinkRoomId,
@@ -328,6 +329,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("OPEN_INBOX", false)) {
             pendingDeepLinkOpenInbox.value = true
         }
+        extractAcceptedCall(intent)?.let { pendingAcceptedPrivateCall.value = it }
     }
 
     override fun onResume() {
@@ -381,11 +383,28 @@ class MainActivity : ComponentActivity() {
             ?: intent.data?.getQueryParameter("chatUserId")
     }
 
+    private fun extractAcceptedCall(intent: Intent?): PrivateCallSession? {
+        if (intent == null) return null
+        val callId = intent.getStringExtra(IncomingCallService.EXTRA_CALL_ID).orEmpty()
+        val channelName = intent.getStringExtra(IncomingCallService.EXTRA_CHANNEL_NAME).orEmpty()
+        if (callId.isBlank() || channelName.isBlank()) return null
+        return PrivateCallSession(
+            callId = callId,
+            channelName = channelName,
+            callerUid = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_UID).orEmpty(),
+            callerName = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_NAME).orEmpty(),
+            callerPhoto = intent.getStringExtra(IncomingCallService.EXTRA_CALLER_PHOTO).orEmpty(),
+            receiverUid = intent.getStringExtra(IncomingCallService.EXTRA_RECEIVER_UID).orEmpty(),
+            status = "accepted"
+        )
+    }
+
     companion object {
         var currentActivity: Activity? = null
         val pendingDeepLinkRoomId = mutableStateOf<String?>(null)
         val pendingDeepLinkChatUserId = mutableStateOf<String?>(null)
         val pendingDeepLinkOpenInbox = mutableStateOf(false)
+        val pendingAcceptedPrivateCall = mutableStateOf<PrivateCallSession?>(null)
     }
 }
 
@@ -759,7 +778,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                         "lastActive" to System.currentTimeMillis()
                     )
                 )
-                kotlinx.coroutines.delay(45_000L)
+                kotlinx.coroutines.delay(15_000L)
             }
         }
     }
@@ -1009,9 +1028,8 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             if (snapshot != null) {
                 val fetchedRooms = snapshot.documents.mapNotNull { doc ->
                     val r = parseRoomFromDoc(doc) ?: return@mapNotNull null
-                    val isDummy = r.hostUid.startsWith("dummy") || (r.hostUid.isBlank() && r.hostId.isBlank()) || doc.id.startsWith("dummy") || r.title.contains("dummy", ignoreCase = true)
+                    val isDummy = r.hostUid.startsWith("dummy") || doc.id.startsWith("dummy")
                     if (isDummy) {
-                        doc.reference.delete()
                         return@mapNotNull null
                     }
                     val docRoomId = doc.getString("roomId") ?: ""
@@ -1020,9 +1038,28 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     }
                     r
                 }
+                val preservedOwnRooms = roomsList.filter { own ->
+                    currentUserId.isNotBlank() &&
+                        (own.hostUid == currentUserId || own.hostId == currentUserId) &&
+                        fetchedRooms.none { it.id == own.id }
+                }
                 roomsList.clear()
+                roomsList.addAll(preservedOwnRooms)
                 roomsList.addAll(fetchedRooms)
                 Log.d("Firestore", "Loaded ${fetchedRooms.size} real-time rooms from Firestore")
+            }
+        }
+        // Dedicated Real-Time Live Rooms Listener (guarantees instant visibility even if total rooms > 50)
+        db.collection("rooms").whereEqualTo("isLive", true).addSnapshotListener { liveSnap, _ ->
+            if (liveSnap != null) {
+                val liveRooms = liveSnap.documents.mapNotNull { doc ->
+                    val r = parseRoomFromDoc(doc) ?: return@mapNotNull null
+                    if (r.hostUid.startsWith("dummy") || doc.id.startsWith("dummy")) null else r
+                }
+                liveRooms.forEach { lr ->
+                    val idx = roomsList.indexOfFirst { it.id == lr.id }
+                    if (idx >= 0) roomsList[idx] = lr else roomsList.add(0, lr)
+                }
             }
         }
         // Ensure current user's own previously created rooms are ALWAYS present even when total rooms > 50
@@ -1043,6 +1080,27 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     }
                 }
             }
+            // Recover any previously created rooms stored under intent_categories/{category}/rooms
+            db.collectionGroup("rooms").whereEqualTo("hostUid", currentUserId).get()
+                .addOnSuccessListener { groupSnap ->
+                    groupSnap.documents.mapNotNull { parseRoomFromDoc(it) }.forEach { ownRoom ->
+                        val idx = roomsList.indexOfFirst { it.id == ownRoom.id }
+                        if (idx >= 0) roomsList[idx] = ownRoom else roomsList.add(0, ownRoom)
+                        if (ownRoom.id.isNotBlank()) {
+                            db.collection("rooms").document(ownRoom.id).set(ownRoom, com.google.firebase.firestore.SetOptions.merge())
+                        }
+                    }
+                }
+            db.collectionGroup("rooms").whereEqualTo("hostId", currentUserId).get()
+                .addOnSuccessListener { groupSnap ->
+                    groupSnap.documents.mapNotNull { parseRoomFromDoc(it) }.forEach { ownRoom ->
+                        val idx = roomsList.indexOfFirst { it.id == ownRoom.id }
+                        if (idx >= 0) roomsList[idx] = ownRoom else roomsList.add(0, ownRoom)
+                        if (ownRoom.id.isNotBlank()) {
+                            db.collection("rooms").document(ownRoom.id).set(ownRoom, com.google.firebase.firestore.SetOptions.merge())
+                        }
+                    }
+                }
         }
     }
 
@@ -1056,7 +1114,14 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                 return@addSnapshotListener
             }
             if (snapshot != null && snapshot.exists()) {
-                val fresh = parseUserProfileFromDoc(snapshot)
+                val parsedFresh = parseUserProfileFromDoc(snapshot)
+                val cachedLocalName = prefs.getString("profile_name", "")?.trim().orEmpty()
+                val authDisplayName = auth.currentUser?.displayName?.trim().orEmpty()
+                val healedName = parsedFresh.name.ifBlank { cachedLocalName.ifBlank { authDisplayName } }
+                if (parsedFresh.name.isBlank() && healedName.isNotBlank()) {
+                    userDoc.update(mapOf("name" to healedName, "nameLower" to healedName.lowercase()))
+                }
+                val fresh = if (healedName.isNotBlank()) parsedFresh.copy(name = healedName, nameLower = healedName.lowercase()) else parsedFresh
                 currentUser = fresh.copy(deviceId = deviceId)
                 // Cache to SharedPreferences
                 saveProfileToPrefs(prefs, currentUser)
@@ -1114,7 +1179,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
         }
 
         // 2. Discover Profiles Listener (Real-Time Real Users - Paginated for instant app opening)
-        db.collection("users").limit(50).addSnapshotListener { snapshot, error ->
+        db.collection("users").limit(250).addSnapshotListener { snapshot, error ->
             if (error != null) {
                 Log.w("Firestore", "Discover profiles error: ${error.message}")
                 return@addSnapshotListener
@@ -1267,7 +1332,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             .whereArrayContains("users", currentUserId)
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null) {
-                    val list = snapshot.documents.mapNotNull { it.toObject(MatchItem::class.java) }
+                    val list = snapshot.documents.mapNotNull { parseMatchFromDoc(it) }
                     matches.clear()
                     matches.addAll(list)
                 }
@@ -1366,6 +1431,63 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
         } else {
             currentScreen = "discover"
         }
+    }
+
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+    var showAppExitConfirmDialog by remember { mutableStateOf(false) }
+    BackHandler(enabled = currentScreen == "discover") {
+        if (isKeyboardOpen) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPressMs <= 2000L) {
+                showAppExitConfirmDialog = true
+            } else {
+                lastBackPressMs = now
+                Toast.makeText(context, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    if (showAppExitConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showAppExitConfirmDialog = false },
+            containerColor = Color(0xFF141129),
+            shape = RoundedCornerShape(22.dp),
+            title = {
+                Text(
+                    text = "Exit LiveTogather?",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to close the app?",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAppExitConfirmDialog = false
+                        (context as? Activity)?.finish()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899)),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text("Exit", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAppExitConfirmDialog = false }) {
+                    Text("Stay", color = Color(0xFF94A3B8), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
     }
 
     val isAccountSuspended = currentUser.isSuspended && (currentUser.suspensionExpiry == 0L || System.currentTimeMillis() < currentUser.suspensionExpiry)
@@ -1958,10 +2080,12 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
+                    val totalUnreadChatCount = matches.sumOf { it.unreadCounts[currentUserId] ?: 0 }
                     AnimatedExpandableNeonCapsule(
                         currentScreen = currentScreen,
                         currentUser = currentUser,
                         isExpanded = isGlobalCapsuleExpanded,
+                        unreadChatCount = totalUnreadChatCount,
                         onToggleExpand = { isGlobalCapsuleExpanded = !isGlobalCapsuleExpanded },
                         onNavigate = { route -> currentScreen = route },
                         onCreateRoom = {
@@ -2090,8 +2214,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                 db.collection("users").document(currentUserId)
                                     .update("current_room", room.id)
 
-                                val isVideo = room.category == "video_stream" || room.roomType == "video" || room.roomType == "video_pk" || room.isVideoRoom
-                                activeAudioRoom = if (isVideo) room.copy(roomType = "video") else room.copy(roomType = "audio")
+                                activeAudioRoom = resolveAndHealRoomForOpen(db, room)
                             },
                             onCreateRoom = {
                                 val myExistingRooms = roomsList.filter {
@@ -2175,9 +2298,8 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                 if (!room.canEnterFamilyRoom(currentUserId, currentUser.hasRoomModerationAuthority() || WatchPartyCinemaEngine.isUnrestrictedFounderOrCeo(currentUser))) {
                                     Toast.makeText(context, "🛡️ Family Room: Only invited Family Members can enter this room!", Toast.LENGTH_LONG).show()
                                 } else {
-                                    val isVideo = room.category == "video_stream" || room.roomType == "video" || room.roomType == "video_pk" || room.isVideoRoom
                                     db.collection("users").document(currentUserId).update("current_room", room.id)
-                                    activeAudioRoom = if (isVideo) room.copy(roomType = "video") else room.copy(roomType = "audio")
+                                    activeAudioRoom = resolveAndHealRoomForOpen(db, room)
                                 }
                             },
                             onOpenEventHub = {
@@ -2616,8 +2738,12 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                         .update("current_room", room.id)
 
                     activeCategoryHub = null
-                    val isVideo = cat.id == "video_stream" || room.category == "video_stream" || room.roomType == "video" || room.roomType == "video_pk" || room.isVideoRoom
-                    val targetRoom = if (isVideo) room.copy(roomType = "video", isWatchPartyActive = false) else room.copy(roomType = "audio")
+                    val isVideo = cat.id == "video_stream" || room.category == "video_stream"
+                    val targetRoom = if (isVideo) {
+                        room.copy(roomType = "video", isWatchPartyActive = false)
+                    } else {
+                        room.copy(roomType = "audio")
+                    }
                     activeAudioRoom = targetRoom
                 }
             )
@@ -2750,13 +2876,12 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             )
         }
 
-        // 0.09 Go Live - User's Own Existing Room List Modal (Never auto-enters directly)
+        // 0.09 Go Live - User's Own Existing Room List Modal (All Categories: Audio + Video)
         if (showGoLiveMyRoomsDialog) {
             val myLiveRoomsList = remember(roomsList.toList(), currentUserId) {
                 roomsList.filter {
                     ((it.hostUid.isNotBlank() && it.hostUid == currentUserId) || (it.hostId.isNotBlank() && it.hostId == currentUserId)) &&
-                    !it.statusMessage.equals("DELETED", ignoreCase = true) &&
-                    it.category != "video_stream" && it.roomType != "video" && it.roomType != "video_pk" && !it.isVideoRoom
+                    !it.statusMessage.equals("DELETED", ignoreCase = true)
                 }
             }
             AlertDialog(
@@ -2801,7 +2926,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                     .fillMaxWidth()
                                     .clickable {
                                         showGoLiveMyRoomsDialog = false
-                                        activeAudioRoom = room.copy(roomType = "audio")
+                                        activeAudioRoom = resolveAndHealRoomForOpen(db, room)
                                     }
                             ) {
                                 Row(
@@ -2826,19 +2951,40 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                             maxLines = 1
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        Text(
+                                            text = "Room #$publicRoomNumber",
+                                            color = Color(0xFFFBBF24),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(28.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(
+                                                            Color(0xFF2E1065).copy(alpha = 0.90f),
+                                                            Color(0xFF4C0519).copy(alpha = 0.90f)
+                                                        )
+                                                    )
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color(0xFFFBBF24), Color(0xFFEC4899), Color(0xFF38BDF8))
+                                                    ),
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            Text(
-                                                text = "Room #$publicRoomNumber",
-                                                color = Color(0xFFFBBF24),
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
                                             DenseGalaAudioEqualizer(
-                                                styleTheme = if (isLiveNow) "emerald" else "gold",
-                                                modifier = Modifier.width(34.dp).height(12.dp)
+                                                styleTheme = "event_theme_celestial_gold",
+                                                barCount = 32,
+                                                modifier = Modifier.fillMaxSize()
                                             )
                                         }
                                     }
@@ -2883,7 +3029,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     val isVideoRoomCreation = categoryId == "video_stream"
                     val existingHostRoom = roomsList.firstOrNull { r ->
                         val rHost = r.hostUid.ifBlank { r.hostId }
-                        val isVideoR = r.category == "video_stream" || r.roomType == "video" || r.roomType == "video_pk" || r.isVideoRoom
+                        val isVideoR = r.category == "video_stream"
                         rHost == currentUserId && !r.statusMessage.equals("DELETED", ignoreCase = true) && (isVideoR == isVideoRoomCreation)
                     }
                     if (existingHostRoom != null) {
@@ -2899,7 +3045,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     val generatedRoomCode = (10000000..99999999).random().toString()
                     val roomId = generatedRoomCode
                     val safeCategoryId = categoryId
-                    val actualRoomType = if (isVideoRoomCreation) "video" else "audio"
+                    val actualRoomType = if (isVideoRoomCreation) "video" else if (roomType == "pk_battle") "pk_battle" else "audio"
                     val catEmoji = CATEGORY_LIST.find { it.id == safeCategoryId }?.label?.take(2)?.trim() ?: if (isVideoRoomCreation) "📹" else "🎙️"
                     val finalBanner = if (themeUrl.isNotBlank() && themeUrl != "vip_royal_stage" && themeUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID) themeUrl else getCategoryBanner(if (isVideoRoomCreation) "free_tonight" else safeCategoryId)
                     val newRoom = RoomItem(
@@ -3356,9 +3502,69 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                 },
                 onJumpToRoom = { targetRoom ->
                     activeChatPartner = null
-                    val isVideo = targetRoom.category == "video_stream" || targetRoom.roomType == "video" || targetRoom.roomType == "video_pk" || targetRoom.isVideoRoom
-                    activeAudioRoom = if (isVideo) targetRoom.copy(roomType = "video") else targetRoom.copy(roomType = "audio")
+                    activeAudioRoom = resolveAndHealRoomForOpen(db, targetRoom)
+                },
+                onOpenVipService = {
+                    activeChatPartner = null
+                    showMainSubscriptionModal = true
                 }
+            )
+        }
+
+        // 8.5 Real-Time Incoming & Active Private Call Overlays (Works globally including inside Live Rooms)
+        var incomingPrivateCallSession by remember { mutableStateOf<PrivateCallSession?>(null) }
+        var activeGlobalPrivateCallSession by remember { mutableStateOf<PrivateCallSession?>(null) }
+
+        val pendingCall = MainActivity.pendingAcceptedPrivateCall.value
+        LaunchedEffect(pendingCall) {
+            if (pendingCall != null) {
+                activeGlobalPrivateCallSession = pendingCall
+                MainActivity.pendingAcceptedPrivateCall.value = null
+            }
+        }
+
+        DisposableEffect(currentUserId) {
+            if (currentUserId.isBlank()) return@DisposableEffect onDispose {}
+            val reg = db.collection("private_calls")
+                .whereEqualTo("receiverUid", currentUserId)
+                .whereEqualTo("status", "ringing")
+                .addSnapshotListener { snap, _ ->
+                    val ringing = snap?.documents
+                        ?.mapNotNull { PrivateCallRepository.parseCallSession(it) }
+                        ?.maxByOrNull { it.createdAt }
+                    incomingPrivateCallSession = if (ringing != null && activeGlobalPrivateCallSession?.callId != ringing.callId) {
+                        ringing
+                    } else {
+                        null
+                    }
+                }
+            onDispose { reg.remove() }
+        }
+
+        if (incomingPrivateCallSession != null && activeGlobalPrivateCallSession == null) {
+            val call = incomingPrivateCallSession!!
+            IncomingCallInAppOverlay(
+                callSession = call,
+                onAccept = {
+                    context.stopService(Intent(context, IncomingCallService::class.java))
+                    PrivateCallRepository.updateCallStatus(db, call.callId, "accepted")
+                    incomingPrivateCallSession = null
+                    activeGlobalPrivateCallSession = call.copy(status = "accepted")
+                },
+                onDecline = {
+                    context.stopService(Intent(context, IncomingCallService::class.java))
+                    PrivateCallRepository.updateCallStatus(db, call.callId, "declined")
+                    incomingPrivateCallSession = null
+                }
+            )
+        }
+
+        if (activeGlobalPrivateCallSession != null) {
+            ActivePrivateCallOverlay(
+                initialSession = activeGlobalPrivateCallSession!!,
+                currentUserId = currentUserId,
+                db = db,
+                onCallEnded = { activeGlobalPrivateCallSession = null }
             )
         }
 
@@ -5502,16 +5708,106 @@ fun ProfileScreenContent(
             .fillMaxSize()
             .background(BrandDark)
     ) {
-        // 1. 100% FIXED & STATIC FULL-SCREEN BACKGROUND IMAGE (VIP PALACE COVER)
-        val profileVipLvl = currentUser.getVipLevel()
-        val fixedProfileVipCoverRes = getVipMobileBackgroundDrawable(if (profileVipLvl in 1..5) profileVipLvl else 3)
-        if (fixedProfileVipCoverRes != 0) {
-            Image(
-                painter = painterResource(id = fixedProfileVipCoverRes),
-                contentDescription = "Profile Fixed Palace Backdrop",
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
+        // 1. Dynamic Full-Screen Profile Background (Default: Fixed Golden Home BG; Equipped: 2.5s Auto-Sliding Carousel + Manual)
+        var showChangeProfileBgDialog by remember { mutableStateOf(false) }
+        val activeProfileBgs = remember(
+            currentUser.profileBackgroundIds,
+            currentUser.ownedProfileBackgrounds,
+            currentUser.getVipLevel(),
+            currentUser.personalBackgroundUrls,
+            currentUser.personalBackgroundUnlockedUntil
+        ) {
+            resolveActiveProfileBackgroundIds(currentUser)
+        }
+        var profileBgIndex by remember(currentUser.uid, activeProfileBgs.size) { mutableIntStateOf(0) }
+        val safeProfileBgIndex = if (activeProfileBgs.isEmpty()) 0 else ((profileBgIndex % activeProfileBgs.size) + activeProfileBgs.size) % activeProfileBgs.size
+
+        ProfileDynamicBackgroundLayer(
+            user = currentUser,
+            currentIndex = safeProfileBgIndex,
+            onIndexChange = { profileBgIndex = it },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Small Pencil "Change Background" Pill + Manual Carousel Controls (◀ 1/4 ▶)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 16.dp, top = 46.dp)
+                .zIndex(30f)
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.52f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.75f)),
+                shadowElevation = 4.dp,
+                modifier = Modifier.clickable { showChangeProfileBgDialog = true }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = "Change Background", tint = Color(0xFFFBBF24), modifier = Modifier.size(12.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Change Background", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (activeProfileBgs.size > 1) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.55f)),
+                    shadowElevation = 4.dp
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    profileBgIndex = (safeProfileBgIndex - 1 + activeProfileBgs.size) % activeProfileBgs.size
+                                }
+                        ) {
+                            Text("◀", color = Color(0xFFFBBF24), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "${safeProfileBgIndex + 1}/${activeProfileBgs.size}",
+                            color = Color.White,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    profileBgIndex = (safeProfileBgIndex + 1) % activeProfileBgs.size
+                                }
+                        ) {
+                            Text("▶", color = Color(0xFFFBBF24), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showChangeProfileBgDialog) {
+            ChangeProfileBackgroundDialog(
+                currentUser = currentUser,
+                db = db,
+                onUpdateUser = onUpdateProfile,
+                onOpenVipCenter = { showVipCenterModal = true },
+                onDismiss = { showChangeProfileBgDialog = false }
             )
         }
 
@@ -13853,4 +14149,23 @@ fun IntimacyRequestsDialog(
             }
         }
     }
+}
+
+private fun resolveAndHealRoomForOpen(
+    db: FirebaseFirestore,
+    room: RoomItem
+): RoomItem {
+    val isOriginalAudioCategory = room.category.isNotBlank() && room.category != "video_stream"
+    val isCurrentlyVideo = room.category == "video_stream" || room.roomType == "video" || room.roomType == "video_pk" || room.isVideoRoom
+    if (isOriginalAudioCategory && !room.isHostLive && isCurrentlyVideo) {
+        val healUpdates = mapOf<String, Any>(
+            "roomType" to "audio",
+            "isVideoRoom" to false
+        )
+        db.collection("rooms").document(room.id).update(healUpdates)
+        db.collection("intent_categories").document(room.category)
+            .collection("rooms").document(room.id).update(healUpdates)
+        return room.copy(roomType = "audio")
+    }
+    return if (isCurrentlyVideo) room.copy(roomType = "video", isWatchPartyActive = false) else if (room.roomType == "pk_battle") room else room.copy(roomType = "audio")
 }

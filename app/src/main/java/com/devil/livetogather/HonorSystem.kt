@@ -223,7 +223,21 @@ object HonorCatalog {
         HonorBadgeItem("badge_loyalty_vip_guardian", "VIP Guardian Shield", BadgeCategory.LOYALTY, "Platinum royal guardian protection shield.", "Maintain active VIP membership.", R.drawable.badge_loyalty_vip_guardian, glowColor = 0xFFA855F7)
     )
 
-    val allBadges: List<HonorBadgeItem> = crowns + royalHonors + masterGridBadges
+    val pkWinLevelBadges: List<HonorBadgeItem> = (1..50).map { lvl ->
+        HonorBadgeItem(
+            id = PkBadgeSystem.badgeIdForLevel(lvl),
+            title = "PK Win Lv.$lvl",
+            category = BadgeCategory.PK,
+            description = "Level $lvl PK Battle Winner crossed-swords shield badge.",
+            unlockRequirement = "Win $lvl PK Battle(s) or reach PK Level $lvl.",
+            drawableRes = PkBadgeSystem.drawableForLevel(lvl),
+            minLevel = lvl,
+            minPkWins = lvl,
+            glowColor = if (lvl >= 40) 0xFFFF1744 else if (lvl >= 30) 0xFFFFD700 else 0xFF38BDF8
+        )
+    }
+
+    val allBadges: List<HonorBadgeItem> = crowns + royalHonors + masterGridBadges + pkWinLevelBadges
 
     fun findBadge(id: String): HonorBadgeItem? = allBadges.find { it.id == id }
 }

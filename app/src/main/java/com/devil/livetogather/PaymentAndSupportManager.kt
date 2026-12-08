@@ -252,6 +252,7 @@ object PaymentAndSupportManager {
         if (selectedPackage.coins > 0L) {
             updateMap["coins"] = FieldValue.increment(selectedPackage.coins)
             updateMap["diamonds"] = FieldValue.increment(selectedPackage.coins)
+            updateMap["totalRechargedDiamonds"] = FieldValue.increment(selectedPackage.coins)
             updateMap["hasRecharged"] = true
             updateMap["rechargeCount"] = FieldValue.increment(1)
         }
@@ -3179,7 +3180,7 @@ fun VipStatusAndPurchaseDialog(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "All diamonds (including 50,000 welcome bonus) are 100% permanent in your wallet. Only the VIP 1 Frame & Badge expire.",
+                                text = "All diamonds (including 15,000 welcome bonus) are 100% permanent in your wallet. Only the VIP 1 Frame & Badge expire.",
                                 color = Color(0xFFBBDEFB),
                                 fontSize = 10.5.sp,
                                 lineHeight = 14.sp

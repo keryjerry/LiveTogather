@@ -138,6 +138,19 @@ rules_version = '2';
 //     - Document ID (chatId): Owner Firebase Auth UID
 //     - Read/Write: chat owner (request.auth.uid == chatId) or admin
 //
+// 28. call_permissions/{pairId}
+//     - Document ID (pairId): Sorted UIDs (<uid1>_<uid2>)
+//     - Fields: requesterUid (string, required, immutable), receiverUid (string, required, immutable),
+//               status (string, required: pending|accepted|declined)
+//
+// 29. private_calls/{callId}
+//     - Document ID (callId): Call session ID
+//     - Fields: callerUid (string, required, immutable), receiverUid (string, required, immutable),
+//               status (string, required: ringing|accepted|declined|ended|missed)
+//
+// 30. rooms/{roomId}/video_mics/{seatId} & rooms/{roomId}/video_mic_invites/{inviteUid}
+//     - Top 5 video room voice mic seats and invites
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -224,10 +237,8 @@ service cloud.firestore {
         request.resource.data.get('vipLevel', 0) == 0 &&
         request.resource.data.get('isHostMonetized', false) == false &&
         request.resource.data.get('hostMonetizationDate', 0) == 0 &&
-        request.resource.data.get('activeFrame', '') == '' &&
         request.resource.data.get('activeChatFrame', '') == '' &&
         !request.resource.data.get('ownedFrames', []).hasAny([
-          'vip_suite_frame_1',
           'vip_suite_frame_2',
           'vip_suite_frame_3',
           'vip_suite_frame_4'
@@ -237,7 +248,31 @@ service cloud.firestore {
           'chat_frame_golden_paladin',
           'chat_frame_imperial_amethyst',
           'chat_frame_celestial_dragon'
-        ]);
+        ]) &&
+        (
+          (
+            request.resource.data.get('hasClaimedWelcomeBonus', false) == true &&
+            request.resource.data.get('activeFrame', '') in ['', 'vip_suite_frame_1']
+          ) ||
+          (
+            request.resource.data.get('activeFrame', '') == '' &&
+            !request.resource.data.get('ownedFrames', []).hasAny(['vip_suite_frame_1'])
+          )
+        );
+    }
+
+    function hasWelcomeTrialFrameAccess() {
+      return resource != null && (
+        (
+          resource.data.get('hasClaimedWelcomeBonus', false) == true &&
+          resource.data.get('ownedFrames', []).hasAny(['vip_suite_frame_1'])
+        ) ||
+        (
+          resource.data.get('hasClaimedWelcomeBonus', false) == false &&
+          request.resource.data.get('hasClaimedWelcomeBonus', false) == true &&
+          request.resource.data.get('activeFrame', '') in ['', 'vip_suite_frame_1']
+        )
+      );
     }
 
     function hasApprovedVipLevel(level) {
@@ -273,7 +308,8 @@ service cloud.firestore {
       ]) || (
       (
         request.resource.data.get('activeFrame', '') != 'vip_suite_frame_1' ||
-        hasApprovedVipLevel(1)
+        hasApprovedVipLevel(1) ||
+        hasWelcomeTrialFrameAccess()
       ) && (
         request.resource.data.get('activeFrame', '') != 'vip_suite_frame_2' ||
         hasApprovedVipLevel(2)
@@ -329,7 +365,8 @@ service cloud.firestore {
         hasApprovedVipLevel(4)
       ) && (
         !request.resource.data.get('ownedFrames', []).hasAny(['vip_suite_frame_1']) ||
-        hasApprovedVipLevel(1)
+        hasApprovedVipLevel(1) ||
+        hasWelcomeTrialFrameAccess()
       ) && (
         !request.resource.data.get('ownedFrames', []).hasAny(['vip_suite_frame_2']) ||
         hasApprovedVipLevel(2)
@@ -601,6 +638,40 @@ service cloud.firestore {
         ));
     }
 
+    // Domain validator for call_permissions/{pairId}
+    function isValidCallPermission(data) {
+      return data is map &&
+        data.keys().size() <= 30 &&
+        'requesterUid' in data &&
+        data.requesterUid is string &&
+        data.requesterUid.size() >= 1 &&
+        data.requesterUid.size() <= 128 &&
+        'receiverUid' in data &&
+        data.receiverUid is string &&
+        data.receiverUid.size() >= 1 &&
+        data.receiverUid.size() <= 128 &&
+        'status' in data &&
+        data.status is string &&
+        data.status in ['pending', 'accepted', 'declined'];
+    }
+
+    // Domain validator for private_calls/{callId}
+    function isValidPrivateCall(data) {
+      return data is map &&
+        data.keys().size() <= 40 &&
+        'callerUid' in data &&
+        data.callerUid is string &&
+        data.callerUid.size() >= 1 &&
+        data.callerUid.size() <= 128 &&
+        'receiverUid' in data &&
+        data.receiverUid is string &&
+        data.receiverUid.size() >= 1 &&
+        data.receiverUid.size() <= 128 &&
+        'status' in data &&
+        data.status is string &&
+        data.status in ['ringing', 'accepted', 'declined', 'ended', 'missed'];
+    }
+
     // ===============================================================
     // User Profiles & Followers
     // ===============================================================
@@ -636,6 +707,13 @@ service cloud.firestore {
             'isHostMonetized',
             'hostMonetizationDate'
           ]) &&
+          (
+            !('totalRechargedDiamonds' in request.resource.data.diff(resource.data).affectedKeys()) ||
+            (
+              request.resource.data.totalRechargedDiamonds is number &&
+              request.resource.data.totalRechargedDiamonds >= resource.data.get('totalRechargedDiamonds', 0)
+            )
+          ) &&
           mayChangePlanWithoutVipGrant() &&
           mayEquipVipFrame()
         ) ||
@@ -651,6 +729,8 @@ service cloud.firestore {
             'diamonds',
             'coins',
             'giftCount',
+            'unlockedBadges',
+            'equippedBadges',
             'pkWins',
             'pkScore',
             'pkLevel'
@@ -756,30 +836,61 @@ service cloud.firestore {
     // ===============================================================
 
     match /payment_requests/{reqId} {
-      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow read: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isAuthenticated() &&
         request.resource.data.userId == request.auth.uid &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.get('purchaseType', '') in ['coins', 'vip', 'host_monetization'] &&
         (
-          request.resource.data.get('purchaseType', '') != 'vip' ||
-          request.resource.data.get('vipLevel', 0) in [1, 2, 3, 4]
-        ) &&
-        request.resource.data.keys().hasOnly([
-          'requestId',
-          'userId',
-          'userNumericId',
-          'userName',
-          'utrNumber',
-          'coinsRequested',
-          'amountPaid',
-          'status',
-          'category',
-          'message',
-          'purchaseType',
-          'vipLevel',
-          'timestamp'
-        ]);
+          (
+            request.resource.data.status == 'pending' &&
+            request.resource.data.get('purchaseType', '') in ['coins', 'vip', 'host_monetization'] &&
+            (
+              request.resource.data.get('purchaseType', '') != 'vip' ||
+              request.resource.data.get('vipLevel', 0) in [1, 2, 3, 4]
+            ) &&
+            request.resource.data.keys().hasOnly([
+              'requestId',
+              'userId',
+              'userNumericId',
+              'userName',
+              'utrNumber',
+              'coinsRequested',
+              'amountPaid',
+              'status',
+              'category',
+              'message',
+              'purchaseType',
+              'vipLevel',
+              'timestamp'
+            ])
+          ) ||
+          (
+            reqId.matches('GP_.*') &&
+            request.resource.data.status == 'APPROVED' &&
+            request.resource.data.get('approvedBy', '') == 'GOOGLE_PLAY_BILLING_AUTO' &&
+            (
+              ('purchaseToken' in request.resource.data && request.resource.data.purchaseToken is string) ||
+              ('orderId' in request.resource.data && request.resource.data.orderId is string)
+            ) &&
+            request.resource.data.keys().hasOnly([
+              'requestId',
+              'userId',
+              'userNumericId',
+              'userName',
+              'utrNumber',
+              'coinsRequested',
+              'amountPaid',
+              'status',
+              'approvedBy',
+              'category',
+              'message',
+              'purchaseType',
+              'vipLevel',
+              'orderId',
+              'purchaseToken',
+              'timestamp'
+            ])
+          )
+        );
       allow update: if isAdmin() &&
         request.resource.data.status in ['approved', 'rejected'];
       allow delete: if isAdmin();
@@ -835,10 +946,15 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'pkHost1Score',
             'pkHost2Score',
+            'pkParticipantScores',
             'activeUserCount',
             'roomFollowerCount',
             'roomActivityXp',
-            'roomLevel'
+            'roomLevel',
+            'familyXp',
+            'familyLevel',
+            'familyDailyXp',
+            'familyDailyDate'
           ]) &&
           (
             !('pkHost1Score' in request.resource.data.diff(resource.data).affectedKeys()) ||
@@ -941,6 +1057,16 @@ service cloud.firestore {
         allow write: if isAuthenticated();
       }
 
+      // Video Room Top 5 Voice Mics
+      match /video_mics/{seatId} {
+        allow read, write: if isAuthenticated();
+      }
+
+      // Video Room Top 5 Voice Mic Invites
+      match /video_mic_invites/{inviteUid} {
+        allow read, write: if isAuthenticated();
+      }
+
       // PK Battle Supporters
       match /pk_supporters/{supporterId} {
         allow read: if isAuthenticated();
@@ -981,10 +1107,25 @@ service cloud.firestore {
         );
       }
 
+      // Room Fans
+      match /fans/{fanId} {
+        allow read, write: if isAuthenticated();
+      }
+
+      // Room Family Members
+      match /family_members/{memberId} {
+        allow read, write: if isAuthenticated();
+      }
+
       // Full admin read/write access across all room subcollections
       match /{document=**} {
         allow read, write: if isAdmin();
       }
+    }
+
+    // CollectionGroup query support for rooms
+    match /{path=**}/rooms/{roomId} {
+      allow read: if isAuthenticated();
     }
 
     // ===============================================================
@@ -1058,7 +1199,14 @@ service cloud.firestore {
     // ===============================================================
 
     match /swipes/{swipeId} {
-      allow read, write: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
+      allow read: if isAuthenticated() && (
+        resource == null ||
+        resource.data.get('userId', '') == request.auth.uid ||
+        resource.data.get('fromUserId', '') == request.auth.uid ||
+        resource.data.get('toUserId', '') == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid);
     }
 
     match /intimacy_bonds/{bondId} {
@@ -1145,16 +1293,29 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /config/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /verification_requests/{reqId} {
+      allow read: if isAuthenticated() && (resource == null || resource.data.get('uid', '') == request.auth.uid || reqId == request.auth.uid || isAdmin());
+      allow create, update: if isAuthenticated() && (reqId == request.auth.uid || isAdmin());
+      allow delete: if isAdmin();
+    }
+
     match /notifications/{notifId} {
       allow read: if isAuthenticated() && (
         resource.data.get('userId', '') == request.auth.uid ||
         resource.data.get('uid', '') == request.auth.uid ||
+        resource.data.get('targetUserId', '') == request.auth.uid ||
         isAdmin()
       );
       allow create: if isAuthenticated();
       allow update, delete: if isAuthenticated() && (
         resource.data.get('userId', '') == request.auth.uid ||
         resource.data.get('uid', '') == request.auth.uid ||
+        resource.data.get('targetUserId', '') == request.auth.uid ||
         isAdmin()
       );
     }
@@ -1254,6 +1415,58 @@ service cloud.firestore {
         request.resource.data.comment.size() <= 1000 &&
         (!('source' in request.resource.data) || (request.resource.data.source is string && request.resource.data.source.size() <= 60));
       allow update, delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Private Calling & Call Permissions
+    // ===============================================================
+
+    match /call_permissions/{pairId} {
+      allow read: if isAuthenticated() && (
+        resource == null ||
+        resource.data.requesterUid == request.auth.uid ||
+        resource.data.receiverUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() &&
+        isValidCallPermission(request.resource.data) &&
+        request.resource.data.requesterUid == request.auth.uid &&
+        request.resource.data.status == 'pending';
+      allow update: if isAuthenticated() &&
+        isValidCallPermission(request.resource.data) &&
+        (
+          isAdmin() ||
+          (
+            (resource.data.requesterUid == request.auth.uid ||
+             resource.data.receiverUid == request.auth.uid) &&
+            areImmutableFieldsUnchanged(['requesterUid', 'receiverUid'])
+          )
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /private_calls/{callId} {
+      allow read: if isAuthenticated() && (
+        resource == null ||
+        resource.data.callerUid == request.auth.uid ||
+        resource.data.receiverUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() &&
+        isValidPrivateCall(request.resource.data) &&
+        request.resource.data.callerUid == request.auth.uid &&
+        request.resource.data.status == 'ringing';
+      allow update: if isAuthenticated() &&
+        isValidPrivateCall(request.resource.data) &&
+        (
+          isAdmin() ||
+          (
+            (resource.data.callerUid == request.auth.uid ||
+             resource.data.receiverUid == request.auth.uid) &&
+            areImmutableFieldsUnchanged(['callerUid', 'receiverUid'])
+          )
+        );
+      allow delete: if isAdmin();
     }
 
     // ===============================================================

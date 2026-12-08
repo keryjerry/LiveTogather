@@ -547,10 +547,18 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val hasExistingPasswordProvider = remember {
+                        auth.currentUser?.providerData?.any { it.providerId == "password" } == true
+                    }
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Create Login Password (Mandatory) 🔒") },
+                        label = {
+                            Text(
+                                if (hasExistingPasswordProvider) "Login Password (Optional — Already Set) 🔒"
+                                else "Create Login Password (Mandatory) 🔒"
+                            )
+                        },
                         placeholder = { Text("Minimum 6 characters") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -573,11 +581,11 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                             focusManager.clearFocus()
                         }),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CoralAccent,
-                            unfocusedBorderColor = BorderColor,
+                            focusedBorderColor = if (password.trim().length >= 6) Color(0xFF10B981) else Color(0xFF8B5CF6),
+                            unfocusedBorderColor = if (password.trim().length >= 6) Color(0xFF10B981).copy(alpha = 0.7f) else BorderColor,
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
-                            focusedLabelColor = CoralAccent,
+                            focusedLabelColor = if (password.trim().length >= 6) Color(0xFF10B981) else Color(0xFF8B5CF6),
                             unfocusedLabelColor = Color.Gray
                         )
                     )
@@ -678,7 +686,8 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                         Toast.makeText(context, "You must be 18+ to use LiveTogether", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    if (password.trim().length < 6) {
+                    val hasPasswordProvider = auth.currentUser?.providerData?.any { it.providerId == "password" } == true
+                    if (!hasPasswordProvider && password.trim().length < 6) {
                         Toast.makeText(context, "Please enter a login password (min 6 characters) 🔒", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
@@ -767,23 +776,95 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                         saveProfileToPrefs(prefs, profile)
                         prefs.edit().putString("user_uid", effectiveUid).apply()
 
-                        // 2. Persist to Firebase Firestore asynchronously without locking the UI
+                        // 2. Persist to Firebase Firestore BEFORE entering MainActivity so name & uid are guaranteed live
+                        // Note: Exclude restricted admin/VIP/monetization keys when updating an existing doc (e.g. created during Voice Verification)
+                        var syncedToFirestore = false
+                        val safeCoreMap = hashMapOf<String, Any>(
+                            "uid" to profile.uid,
+                            "userId" to profile.userId,
+                            "email" to profile.email,
+                            "deviceId" to profile.deviceId,
+                            "name" to profile.name,
+                            "nameLower" to profile.nameLower,
+                            "age" to profile.age,
+                            "gender" to profile.gender,
+                            "city" to profile.city,
+                            "photo" to profile.photo,
+                            "bio" to profile.bio,
+                            "interestedIn" to profile.interestedIn,
+                            "isLocationSet" to profile.isLocationSet,
+                            "locationName" to profile.locationName,
+                            "plan" to profile.plan,
+                            "dailySwipeCount" to profile.dailySwipeCount,
+                            "lastSwipeDate" to profile.lastSwipeDate,
+                            "hostTrialStartDate" to profile.hostTrialStartDate,
+                            "hasPasswordSet" to profile.hasPasswordSet,
+                            "emailPrivacy" to profile.emailPrivacy,
+                            "voiceVerificationStatus" to profile.voiceVerificationStatus,
+                            "voiceIntroUrl" to profile.voiceIntroUrl,
+                            "voiceIntroDuration" to profile.voiceIntroDuration,
+                            "voicePrivacy" to profile.voicePrivacy,
+                            "isVoicePrivate" to profile.isVoicePrivate,
+                            "diamonds" to profile.diamonds,
+                            "coins" to profile.coins,
+                            "activeFrame" to profile.activeFrame,
+                            "ownedFrames" to profile.ownedFrames,
+                            "vipTrialStartDate" to profile.vipTrialStartDate,
+                            "vipTrialExpiryDate" to profile.vipTrialExpiryDate,
+                            "hasClaimedWelcomeBonus" to profile.hasClaimedWelcomeBonus,
+                            "signupIpAddress" to profile.signupIpAddress
+                        )
                         try {
                             db.collection("users").document(effectiveUid)
-                                .set(profile, SetOptions.merge())
-                                .addOnSuccessListener {
-                                    android.util.Log.d("ProfileSetup", "Firestore profile updated successfully")
-                                }
-                                .addOnFailureListener { e ->
-                                    android.util.Log.w("ProfileSetup", "Firestore sync postponed or failed: ${e.message}")
-                                }
+                                .set(safeCoreMap, SetOptions.merge())
+                                .await()
+                            syncedToFirestore = true
+                            android.util.Log.d("ProfileSetup", "Firestore profile created/updated successfully")
                         } catch (e: Exception) {
-                            android.util.Log.e("ProfileSetup", "Firestore write error: ${e.message}")
+                            android.util.Log.w("ProfileSetup", "Primary Firestore profile write failed, retrying clean base profile: ${e.message}")
+                            try {
+                                val minimalSafeMap = hashMapOf<String, Any>(
+                                    "uid" to profile.uid,
+                                    "userId" to profile.userId,
+                                    "email" to profile.email,
+                                    "deviceId" to profile.deviceId,
+                                    "name" to profile.name,
+                                    "nameLower" to profile.nameLower,
+                                    "age" to profile.age,
+                                    "gender" to profile.gender,
+                                    "city" to profile.city,
+                                    "photo" to profile.photo,
+                                    "bio" to profile.bio,
+                                    "interestedIn" to profile.interestedIn,
+                                    "isLocationSet" to profile.isLocationSet,
+                                    "locationName" to profile.locationName,
+                                    "hasPasswordSet" to profile.hasPasswordSet,
+                                    "emailPrivacy" to profile.emailPrivacy,
+                                    "voiceVerificationStatus" to profile.voiceVerificationStatus,
+                                    "voiceIntroUrl" to profile.voiceIntroUrl,
+                                    "voiceIntroDuration" to profile.voiceIntroDuration,
+                                    "voicePrivacy" to profile.voicePrivacy,
+                                    "isVoicePrivate" to profile.isVoicePrivate
+                                )
+                                db.collection("users").document(effectiveUid)
+                                    .set(minimalSafeMap, SetOptions.merge())
+                                    .await()
+                                saveProfileToPrefs(prefs, profile.copy(activeFrame = "", ownedFrames = emptyList(), diamonds = 0L, hasClaimedWelcomeBonus = false))
+                                syncedToFirestore = true
+                            } catch (fallbackErr: Exception) {
+                                android.util.Log.e("ProfileSetup", "Fallback Firestore write error: ${fallbackErr.message}")
+                            }
+                        }
+
+                        if (!syncedToFirestore) {
+                            Toast.makeText(context, "Network error saving profile. Please try again.", Toast.LENGTH_LONG).show()
+                            isSaving = false
+                            return@launch
                         }
 
                         // 3. Immediately dismiss loading, show welcome Toast, and proceed to MainActivity
                         if (profile.hasClaimedWelcomeBonus) {
-                            Toast.makeText(context, "🎉 Welcome Gift Unlocked: 50,000 Diamonds + VIP 1 Frame!", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "🎉 Welcome Gift Unlocked: 15,000 Diamonds + VIP 1 Frame!", Toast.LENGTH_LONG).show()
                         } else {
                             Toast.makeText(context, "Welcome to LiveTogether, ${profile.name}! 🎉", Toast.LENGTH_SHORT).show()
                         }

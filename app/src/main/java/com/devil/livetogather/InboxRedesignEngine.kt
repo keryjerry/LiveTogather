@@ -324,7 +324,7 @@ fun ModernInboxScreen(
     val queryLower = searchQuery.trim().lowercase()
     val visibleMatches = matches
         .filter { !archivedMatchIds.contains(it.matchId) }
-        .sortedByDescending { it.timestamp }
+        .sortedByDescending { maxOf(it.lastMessageTimestamp, it.timestamp) }
         .filter { match ->
             val pId = match.users.firstOrNull { it != currentUserId }
             val partner = partnerMap[pId]
@@ -596,7 +596,7 @@ fun ModernInboxScreen(
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = user.name.ifBlank { "User" },
+                                            text = user.name.ifBlank { "Member" },
                                             color = InboxTextPrimary,
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Medium,
@@ -692,8 +692,11 @@ fun ModernInboxScreen(
                     }
                     if (chatFilter != "Official") {
                         visibleMatches.forEach { match ->
-                            val key = "match_${match.matchId.ifBlank { match.users.joinToString("_") }}"
-                            add(key to match.timestamp)
+                            val matchUnread = match.unreadCounts[currentUserId] ?: 0
+                            if (chatFilter != "Unread" || matchUnread > 0) {
+                                val key = "match_${match.matchId.ifBlank { match.users.joinToString("_") }}"
+                                add(key to maxOf(match.lastMessageTimestamp, match.timestamp))
+                            }
                         }
                     }
                 }.sortedByDescending { it.second }
@@ -753,14 +756,24 @@ fun ModernInboxScreen(
                                 it.hostUid == partner.uid || it.hostId == partner.uid
                             }
 
+                            val partnerUnreadCount = targetMatch.unreadCounts[currentUserId] ?: 0
                             SeamlessPersonalChatRow(
                                 partner = partner,
                                 lastMessage = targetMatch.lastMessage.ifBlank { "Say hello 👋" },
-                                timestampText = formatInboxTime(targetMatch.timestamp),
+                                timestampText = formatInboxTime(maxOf(targetMatch.lastMessageTimestamp, targetMatch.timestamp)),
+                                unreadCount = partnerUnreadCount,
                                 isBlocked = isBlocked,
                                 isBonded = isBonded,
                                 isLiveInRoom = partnerRoom != null,
-                                onClick = { onOpenChat(partner) },
+                                onClick = {
+                                    if (partnerUnreadCount > 0 && targetMatch.matchId.isNotBlank() && currentUserId.isNotBlank()) {
+                                        db.collection("matches").document(targetMatch.matchId).set(
+                                            mapOf("unreadCounts" to mapOf(currentUserId to 0)),
+                                            com.google.firebase.firestore.SetOptions.merge()
+                                        )
+                                    }
+                                    onOpenChat(partner)
+                                },
                                 onLongClick = { selectedActionMatch = Pair(targetMatch, partner) }
                             )
                         }
@@ -1223,6 +1236,7 @@ private fun SeamlessPersonalChatRow(
     partner: UserProfile,
     lastMessage: String,
     timestampText: String,
+    unreadCount: Int = 0,
     isBlocked: Boolean,
     isBonded: Boolean,
     isLiveInRoom: Boolean,
@@ -1294,7 +1308,7 @@ private fun SeamlessPersonalChatRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = partner.name.ifBlank { "User" },
+                        text = partner.name.ifBlank { partner.userId.takeIf { it.isNotBlank() }?.let { "ID $it" } ?: "Member" },
                         color = InboxTextPrimary,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1323,8 +1337,9 @@ private fun SeamlessPersonalChatRow(
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = lastMessage,
-                    color = InboxTextSecondary,
+                    color = if (unreadCount > 0) InboxTextPrimary else InboxTextSecondary,
                     fontSize = 13.sp,
+                    fontWeight = if (unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1335,10 +1350,28 @@ private fun SeamlessPersonalChatRow(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = timestampText,
-                    color = InboxTextSecondary,
-                    fontSize = 11.5.sp
+                    color = if (unreadCount > 0) InboxUnreadRed else InboxTextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (unreadCount > 0) FontWeight.Bold else FontWeight.Normal
                 )
-                if (isLiveInRoom) {
+                if (unreadCount > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(InboxUnreadRed)
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (unreadCount > 99) "99+" else "$unreadCount",
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else if (isLiveInRoom) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "🎙️ In Room",
@@ -1775,13 +1808,18 @@ private fun QuickAddContactDialog(
 
 private fun formatInboxTime(timestampMs: Long): String {
     if (timestampMs <= 0L) return ""
-    val now = Calendar.getInstance()
-    val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
-    return if (now.get(Calendar.YEAR) == cal.get(Calendar.YEAR) &&
-        now.get(Calendar.DAY_OF_YEAR) == cal.get(Calendar.DAY_OF_YEAR)
-    ) {
-        SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(timestampMs))
-    } else {
-        SimpleDateFormat("dd MMM", Locale.getDefault()).format(Date(timestampMs))
+    val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = diffMs / 3_600_000L
+    val days = diffMs / 86_400_000L
+    return when {
+        mins < 1L -> "Just now"
+        mins == 1L -> "1 min ago"
+        mins < 60L -> "$mins mins ago"
+        hours == 1L -> "1 hour ago"
+        hours < 24L -> "$hours hours ago"
+        days == 1L -> "1 day ago"
+        days < 7L -> "$days days ago"
+        else -> SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault()).format(Date(timestampMs))
     }
 }

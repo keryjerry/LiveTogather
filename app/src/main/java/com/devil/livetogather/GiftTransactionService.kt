@@ -95,6 +95,7 @@ object GiftTransactionService {
 
                 senderFieldUpdates = mapOf<String, Any>(
                     "diamonds" to newSenderDiamonds,
+                    "coins" to newSenderDiamonds,
                     "wealthXp" to newWealthXp,
                     "wealthLevel" to newWealthLevel,
                     "level" to newWealthLevel,

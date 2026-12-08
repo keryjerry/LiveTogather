@@ -182,10 +182,10 @@ fun LiveTogetherHomeScreen(
         if (onlineCount > 0) onlineCount else if (realTimeRoomsCount > 0) 1 else 0
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF070712))) {
-        // Clean minimalist midnight-indigo & aurora luxury background (100% edge-to-edge)
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF1A1205))) {
+        // Ultra-Shiny 24K Mirror-Gloss Golden Luxury Background (100% edge-to-edge)
         Image(
-            painter = painterResource(id = R.drawable.home_clean_luxury_bg),
+            painter = painterResource(id = R.drawable.bg_home_golden_gloss),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -196,10 +196,10 @@ fun LiveTogetherHomeScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0x28070712),
-                            Color(0x140A0714),
-                            Color(0x38070712),
-                            Color(0x66070712)
+                            Color(0x10000000),
+                            Color(0x08000000),
+                            Color(0x18000000),
+                            Color(0x30000000)
                         )
                     )
                 )
@@ -1319,6 +1319,7 @@ fun AnimatedExpandableNeonCapsule(
     currentScreen: String,
     currentUser: UserProfile,
     isExpanded: Boolean,
+    unreadChatCount: Int = 0,
     onToggleExpand: () -> Unit,
     onNavigate: (String) -> Unit,
     onCreateRoom: () -> Unit,
@@ -1434,7 +1435,8 @@ fun AnimatedExpandableNeonCapsule(
                         isSelected = currentScreen == "chats" || currentScreen == "messages",
                         isExpanded = isExpanded,
                         activeColor = Color(0xFFF472B6),
-                        hasBadge = true,
+                        hasBadge = unreadChatCount > 0,
+                        badgeCount = unreadChatCount,
                         onClick = { onNavigate("chats") }
                     )
 
@@ -1540,6 +1542,7 @@ fun CapsuleTabItem(
     isExpanded: Boolean,
     activeColor: Color,
     hasBadge: Boolean = false,
+    badgeCount: Int = 0,
     onClick: () -> Unit
 ) {
     Box(
@@ -1559,7 +1562,25 @@ fun CapsuleTabItem(
                     tint = if (isSelected) activeColor else Color(0xFFCBD5E1),
                     modifier = Modifier.size(15.dp)
                 )
-                if (hasBadge) {
+                if (badgeCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp, y = (-4).dp)
+                            .defaultMinSize(minWidth = 13.dp, minHeight = 13.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF3B5C))
+                            .padding(horizontal = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (badgeCount > 99) "99+" else "$badgeCount",
+                            color = Color.White,
+                            fontSize = 7.5.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                } else if (hasBadge) {
                     Box(
                         modifier = Modifier
                             .size(5.dp)
@@ -1820,7 +1841,7 @@ fun CommunityMomentCard(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                moment.userName.ifBlank { "User" },
+                                moment.userName.ifBlank { "Member" },
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp

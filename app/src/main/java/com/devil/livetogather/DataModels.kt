@@ -897,6 +897,10 @@ data class UserProfile(
     val ownedChatFrames: List<String> = emptyList(),
     val frameExpiries: Map<String, Long> = emptyMap(),
     val micEffectExpiries: Map<String, Long> = emptyMap(),
+    val profileBackgroundIds: List<String> = emptyList(),
+    val ownedProfileBackgrounds: Map<String, Long> = emptyMap(),
+    val personalBackgroundUnlockedUntil: Long = 0L,
+    val personalBackgroundUrls: List<String> = emptyList(),
     val totalRoomTimeSeconds: Long = 0L,
     val hasRecharged: Boolean = false,
     val rechargeCount: Int = 0,
@@ -974,8 +978,23 @@ data class UserProfile(
     val activeMicLinkId: String = "",
     val ownedMicLinks: List<String> = emptyList(),
     val micLinkExpiries: Map<String, Long> = emptyMap(),
-    val giftsReceivedCount: Int = 0
+    val giftsReceivedCount: Int = 0,
+    val isCallAllowed: Boolean = false,
+    val totalRechargedDiamonds: Long = 0L,
+    val pkRoomUnlocked: Boolean = false
 ) {
+    fun canUnlockPk20MicRoom(currentRoomLevel: Int): Boolean {
+        val isVipUser = isVipOrPlatinum() || getVipLevel() >= 1 || (1..5).any { hasActiveVipTier(it) }
+        val userMaxLevel = maxOf(getEffectiveWealthLevel(), getEffectiveCharmLevel(), level)
+        return isVipUser || currentRoomLevel >= 20 || userMaxLevel >= 20 || pkRoomUnlocked || totalRechargedDiamonds >= 1_000_000L || diamonds >= 1_000_000L || isFounder() || isAdmin
+    }
+    fun isEligibleForPrivateCall(): Boolean {
+        val isVip = getVipLevel() > 0 ||
+            (1..5).any { hasActiveVipTier(it) } ||
+            isFounder() || isCeo() || isStaffMember() || isAdmin
+        val effectiveLevel = maxOf(getEffectiveWealthLevel(), getEffectiveCharmLevel(), level)
+        return isVip || effectiveLevel >= 30 || isCallAllowed
+    }
     fun ownsProfileFrame(id: String): Boolean =
         isFounder() || (profileFrameExpiries[id] ?: 0L) > System.currentTimeMillis()
 
@@ -1313,7 +1332,7 @@ fun parseUserProfileFromDoc(doc: DocumentSnapshot): UserProfile {
     }
     val deviceId = doc.getString("deviceId") ?: ""
     val email = doc.getString("email") ?: ""
-    val name = doc.getString("name") ?: ""
+    val name = (doc.getString("name") ?: doc.getString("userName") ?: doc.getString("displayName") ?: "").trim()
     val age = (doc.getLong("age") ?: 24L).toInt()
     val gender = doc.getString("gender") ?: "Woman"
     val city = doc.getString("city") ?: "Kolkata"
@@ -1390,6 +1409,18 @@ fun parseUserProfileFromDoc(doc: DocumentSnapshot): UserProfile {
         val l = (v as? Number)?.toLong()
         if (l != null) k to l else null
     }?.toMap() ?: emptyMap()
+
+    @Suppress("UNCHECKED_CAST")
+    val profileBackgroundIds = (doc.get("profileBackgroundIds") as? List<String>) ?: emptyList()
+    @Suppress("UNCHECKED_CAST")
+    val rawProfileBgExpiries = doc.get("ownedProfileBackgrounds") as? Map<String, Any>
+    val ownedProfileBackgrounds: Map<String, Long> = rawProfileBgExpiries?.mapNotNull { (k, v) ->
+        val l = (v as? Number)?.toLong()
+        if (l != null) k to l else null
+    }?.toMap() ?: emptyMap()
+    val personalBackgroundUnlockedUntil = doc.getLong("personalBackgroundUnlockedUntil") ?: 0L
+    @Suppress("UNCHECKED_CAST")
+    val personalBackgroundUrls = (doc.get("personalBackgroundUrls") as? List<String>) ?: emptyList()
 
     @Suppress("UNCHECKED_CAST")
     val rawMicExpiries = doc.get("micEffectExpiries") as? Map<String, Any>
@@ -1525,6 +1556,10 @@ fun parseUserProfileFromDoc(doc: DocumentSnapshot): UserProfile {
         ownedMicEffects = ownedMicEffects,
         frameExpiries = frameExpiries,
         micEffectExpiries = micEffectExpiries,
+        profileBackgroundIds = profileBackgroundIds,
+        ownedProfileBackgrounds = ownedProfileBackgrounds,
+        personalBackgroundUnlockedUntil = personalBackgroundUnlockedUntil,
+        personalBackgroundUrls = personalBackgroundUrls,
         totalRoomTimeSeconds = totalRoomTimeSeconds,
         hasRecharged = hasRecharged,
         rechargeCount = rechargeCount,
@@ -1575,7 +1610,10 @@ fun parseUserProfileFromDoc(doc: DocumentSnapshot): UserProfile {
         vipExpiries = vipExpiries,
         activeProfileBorderFrame = activeProfileBorderFrame,
         profileFrameExpiries = profileFrameExpiries,
-        bestFriends = parsedBestFriends
+        bestFriends = parsedBestFriends,
+        isCallAllowed = doc.getBoolean("isCallAllowed") ?: false,
+        totalRechargedDiamonds = doc.getLong("totalRechargedDiamonds") ?: 0L,
+        pkRoomUnlocked = doc.getBoolean("pkRoomUnlocked") ?: false
     )
 }
 
@@ -1934,6 +1972,8 @@ data class MatchItem(
     val matchedIntent: String = "",
     val lastMessage: String = "It's a Match! Say hello.",
     val timestamp: Long = System.currentTimeMillis(),
+    val lastMessageTimestamp: Long = 0L,
+    val lastSenderId: String = "",
     val isUnlocked: Boolean = false,
     val unlockedBy: String = "",
     val unlockGiftAmount: Long = 0L,
@@ -1943,8 +1983,28 @@ data class MatchItem(
     val intimacyXp: Long = 0L,
     val chatStreakDays: Int = 1,
     val lastChatDate: String = "",
-    val screenshotAllowed: Boolean = false
+    val screenshotAllowed: Boolean = false,
+    val unreadCounts: Map<String, Int> = emptyMap()
 )
+
+fun parseMatchFromDoc(doc: com.google.firebase.firestore.DocumentSnapshot): MatchItem? {
+    val base = doc.toObject(MatchItem::class.java) ?: return null
+    @Suppress("UNCHECKED_CAST")
+    val rawUnread = doc.get("unreadCounts") as? Map<String, Any>
+    val parsedUnread = rawUnread?.mapNotNull { (k, v) ->
+        (v as? Number)?.toInt()?.let { k to it }
+    }?.toMap() ?: base.unreadCounts
+    val lastMsgTs = (doc.get("lastMessageTimestamp") as? Number)?.toLong() ?: base.lastMessageTimestamp
+    val ts = (doc.get("timestamp") as? Number)?.toLong() ?: base.timestamp
+    val sender = doc.getString("lastSenderId") ?: base.lastSenderId
+    return base.copy(
+        matchId = doc.id,
+        unreadCounts = parsedUnread,
+        lastMessageTimestamp = lastMsgTs,
+        timestamp = ts,
+        lastSenderId = sender
+    )
+}
 
 data class ChatMessage(
     val senderId: String = "",

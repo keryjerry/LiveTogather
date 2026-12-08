@@ -692,7 +692,7 @@ private fun InstagramFullBleedPostItem(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color(0xFF111322))) {
-                            append(item.userName.ifBlank { "User" })
+                            append(item.userName.ifBlank { "Member" })
                             append("  ")
                         }
                         withStyle(SpanStyle(color = Color(0xFF222536))) {
