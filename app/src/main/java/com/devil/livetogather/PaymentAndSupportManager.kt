@@ -62,6 +62,9 @@ import com.google.firebase.firestore.Query
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Data model for selectable Coin / Diamond top-up packages.
@@ -3320,11 +3323,18 @@ fun AdminStaffAndPowerHubSection(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val db = remember { com.google.firebase.firestore.FirebaseFirestore.getInstance() }
+    val coroutineScope = rememberCoroutineScope()
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var searchQuery by remember { mutableStateOf(adminUser.email.ifBlank { adminUser.userId }) }
     var isSearching by remember { mutableStateOf(false) }
     // Default immediately to the logged-in adminUser so founder profile is ready instantly!
     var searchedUser by remember { mutableStateOf<UserProfile?>(adminUser) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var roomSearchQuery by remember { mutableStateOf("") }
+    var isSearchingRoom by remember { mutableStateOf(false) }
+    var searchedRoom by remember { mutableStateOf<RoomItem?>(null) }
+    var roomSearchError by remember { mutableStateOf<String?>(null) }
+    var roomSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var diamondDelta by remember { mutableStateOf("20000") }
     var isProcessing by remember { mutableStateOf(false) }
     var selectedVipTierToInject by remember { mutableIntStateOf(1) }
@@ -3376,47 +3386,257 @@ fun AdminStaffAndPowerHubSection(
         onDispose { listener.remove() }
     }
 
+    // REAL-TIME FIRESTORE LISTENER ON SEARCHED ROOM
+    DisposableEffect(searchedRoom?.id) {
+        val targetRoomId = searchedRoom?.id
+        if (targetRoomId.isNullOrBlank()) return@DisposableEffect onDispose {}
+
+        val listener = db.collection("rooms").document(targetRoomId).addSnapshotListener { snap, _ ->
+            if (snap != null && snap.exists()) {
+                searchedRoom = parseRoomFromDoc(snap)
+            }
+        }
+        onDispose { listener.remove() }
+    }
+
+    fun executeRoomSearch(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            Toast.makeText(context, "Enter Room ID, Room Name, or Host ID", Toast.LENGTH_SHORT).show()
+            return
+        }
+        roomSearchJob?.cancel()
+        isSearchingRoom = true
+        roomSearchError = null
+        roomSearchJob = coroutineScope.launch {
+            try {
+                val completed = withTimeoutOrNull(25000L) {
+                    var matchedRoom: RoomItem? = null
+
+                    // 1. Instant local Firestore cache check (0ms, no network wait)
+                    val cacheSnap = try {
+                        db.collection("rooms").get(com.google.firebase.firestore.Source.CACHE).await()
+                    } catch (_: Exception) { null }
+                    if (cacheSnap != null) {
+                        for (doc in cacheSnap.documents) {
+                            val r = parseRoomFromDoc(doc)
+                            val displayRoomId = doc.getString("roomId") ?: ""
+                            if (r.id.equals(q, ignoreCase = true) ||
+                                displayRoomId.equals(q, ignoreCase = true) ||
+                                r.hostUid.equals(q, ignoreCase = true) ||
+                                r.hostId.equals(q, ignoreCase = true) ||
+                                r.title.contains(q, ignoreCase = true) ||
+                                r.roomName.contains(q, ignoreCase = true)
+                            ) {
+                                matchedRoom = r
+                                break
+                            }
+                        }
+                    }
+
+                    // 2. Direct document ID lookup
+                    if (matchedRoom == null) {
+                        val directDoc = try {
+                            db.collection("rooms").document(q).get().await()
+                        } catch (_: Exception) { null }
+                        if (directDoc != null && directDoc.exists()) {
+                            matchedRoom = parseRoomFromDoc(directDoc)
+                        }
+                    }
+
+                    // 3. Targeted indexed field queries
+                    if (matchedRoom == null) {
+                        val byRoomId = try {
+                            db.collection("rooms").whereEqualTo("roomId", q).limit(1).get().await()
+                        } catch (_: Exception) { null }
+                        if (byRoomId != null && !byRoomId.isEmpty) {
+                            matchedRoom = parseRoomFromDoc(byRoomId.documents[0])
+                        }
+                    }
+                    if (matchedRoom == null) {
+                        val byHostUid = try {
+                            db.collection("rooms").whereEqualTo("hostUid", q).limit(1).get().await()
+                        } catch (_: Exception) { null }
+                        if (byHostUid != null && !byHostUid.isEmpty) {
+                            matchedRoom = parseRoomFromDoc(byHostUid.documents[0])
+                        }
+                    }
+
+                    // 4. Paginated server scan (100 docs per batch)
+                    if (matchedRoom == null) {
+                        var lastDoc: com.google.firebase.firestore.DocumentSnapshot? = null
+                        for (page in 0 until 10) {
+                            val pageSnap = try {
+                                val base = db.collection("rooms").limit(100)
+                                (if (lastDoc != null) base.startAfter(lastDoc) else base).get().await()
+                            } catch (_: Exception) { null }
+                            if (pageSnap == null || pageSnap.isEmpty) break
+                            for (doc in pageSnap.documents) {
+                                val r = parseRoomFromDoc(doc)
+                                val displayRoomId = doc.getString("roomId") ?: ""
+                                if (r.id.equals(q, ignoreCase = true) ||
+                                    displayRoomId.equals(q, ignoreCase = true) ||
+                                    r.hostUid.equals(q, ignoreCase = true) ||
+                                    r.hostId.equals(q, ignoreCase = true) ||
+                                    r.title.contains(q, ignoreCase = true) ||
+                                    r.roomName.contains(q, ignoreCase = true)
+                                ) {
+                                    matchedRoom = r
+                                    break
+                                }
+                            }
+                            if (matchedRoom != null || pageSnap.size() < 100) break
+                            lastDoc = pageSnap.documents.last()
+                        }
+                    }
+
+                    if (matchedRoom != null) {
+                        searchedRoom = matchedRoom
+                        roomSearchError = null
+                    } else {
+                        searchedRoom = null
+                        roomSearchError = "No room found with '$q'"
+                    }
+                    true
+                }
+                if (completed == null) {
+                    roomSearchError = "Room search timed out. Please check your connection."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                searchedRoom = null
+                roomSearchError = "Room search error: ${e.message}"
+            } finally {
+                isSearchingRoom = false
+            }
+        }
+    }
+
     fun executeSearch(query: String) {
         val q = query.trim()
         if (q.isBlank()) {
-            Toast.makeText(context, "Enter 8-digit ID or Email", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Enter 8-digit ID, Email, or Name", Toast.LENGTH_SHORT).show()
             return
         }
+        searchJob?.cancel()
         isSearching = true
         searchError = null
+        searchJob = coroutineScope.launch {
+            try {
+                val completed = withTimeoutOrNull(25000L) {
+                    var matched: UserProfile? = null
 
-        val queryTask = if (q.contains("@")) {
-            db.collection("users").whereEqualTo("email", q.lowercase()).limit(1).get()
-        } else if (q.length == 8 && q.all { it.isDigit() }) {
-            db.collection("users").whereEqualTo("userId", q).limit(1).get()
-        } else {
-            db.collection("users").document(q).get()
-        }
+                    // 1. Instant local Firestore cache check (0ms, catches locally-computed 8-digit userIds without network)
+                    val cacheSnap = try {
+                        db.collection("users").get(com.google.firebase.firestore.Source.CACHE).await()
+                    } catch (_: Exception) { null }
+                    if (cacheSnap != null) {
+                        for (doc in cacheSnap.documents) {
+                            if (doc.id.startsWith("dummy") || doc.id.startsWith("seed_")) continue
+                            val u = parseUserProfileFromDoc(doc).copy(uid = doc.id)
+                            if (u.userId.equals(q, ignoreCase = true) ||
+                                u.uid.equals(q, ignoreCase = true) ||
+                                u.email.equals(q, ignoreCase = true) ||
+                                (!q.all { it.isDigit() } && !q.contains("@") && u.name.contains(q, ignoreCase = true))
+                            ) {
+                                matched = u
+                                break
+                            }
+                        }
+                    }
 
-        queryTask.addOnSuccessListener { result ->
-            isSearching = false
-            if (result is com.google.firebase.firestore.QuerySnapshot) {
-                if (!result.isEmpty) {
-                    val doc = result.documents[0]
-                    val parsed = parseUserProfileFromDoc(doc).copy(uid = doc.id)
-                    searchedUser = parsed
-                } else {
-                    searchedUser = null
-                    searchError = "No user found with '$q'"
+                    // 2. Targeted indexed Firestore queries
+                    if (matched == null && q.contains("@")) {
+                        val snapLower = try {
+                            db.collection("users").whereEqualTo("email", q.lowercase()).limit(1).get().await()
+                        } catch (_: Exception) { null }
+                        if (snapLower != null && !snapLower.isEmpty) {
+                            val doc = snapLower.documents[0]
+                            matched = parseUserProfileFromDoc(doc).copy(uid = doc.id)
+                        } else {
+                            val snapExact = try {
+                                db.collection("users").whereEqualTo("email", q).limit(1).get().await()
+                            } catch (_: Exception) { null }
+                            if (snapExact != null && !snapExact.isEmpty) {
+                                val doc = snapExact.documents[0]
+                                matched = parseUserProfileFromDoc(doc).copy(uid = doc.id)
+                            }
+                        }
+                    } else if (matched == null && q.all { it.isDigit() }) {
+                        val snapId = try {
+                            db.collection("users").whereEqualTo("userId", q).limit(1).get().await()
+                        } catch (_: Exception) { null }
+                        if (snapId != null && !snapId.isEmpty) {
+                            val doc = snapId.documents[0]
+                            matched = parseUserProfileFromDoc(doc).copy(uid = doc.id)
+                        } else {
+                            val numericId = q.toLongOrNull()
+                            if (numericId != null) {
+                                val snapNum = try {
+                                    db.collection("users").whereEqualTo("userId", numericId).limit(1).get().await()
+                                } catch (_: Exception) { null }
+                                if (snapNum != null && !snapNum.isEmpty) {
+                                    val doc = snapNum.documents[0]
+                                    matched = parseUserProfileFromDoc(doc).copy(uid = doc.id)
+                                }
+                            }
+                        }
+                    } else if (matched == null) {
+                        val directDoc = try {
+                            db.collection("users").document(q).get().await()
+                        } catch (_: Exception) { null }
+                        if (directDoc != null && directDoc.exists()) {
+                            matched = parseUserProfileFromDoc(directDoc).copy(uid = directDoc.id)
+                        }
+                    }
+
+                    // 3. Paginated server fallback scan (100 docs per batch so it never downloads everything at once & times out)
+                    if (matched == null) {
+                        var lastDoc: com.google.firebase.firestore.DocumentSnapshot? = null
+                        for (page in 0 until 15) {
+                            val scanSnap = try {
+                                val base = db.collection("users").limit(100)
+                                (if (lastDoc != null) base.startAfter(lastDoc) else base).get().await()
+                            } catch (_: Exception) { null }
+                            if (scanSnap == null || scanSnap.isEmpty) break
+                            for (doc in scanSnap.documents) {
+                                if (doc.id.startsWith("dummy") || doc.id.startsWith("seed_")) continue
+                                val u = parseUserProfileFromDoc(doc).copy(uid = doc.id)
+                                if (u.userId.equals(q, ignoreCase = true) ||
+                                    u.uid.equals(q, ignoreCase = true) ||
+                                    u.email.equals(q, ignoreCase = true) ||
+                                    (!q.all { it.isDigit() } && !q.contains("@") && u.name.contains(q, ignoreCase = true))
+                                ) {
+                                    matched = u
+                                    break
+                                }
+                            }
+                            if (matched != null || scanSnap.size() < 100) break
+                            lastDoc = scanSnap.documents.last()
+                        }
+                    }
+
+                    if (matched != null) {
+                        searchedUser = matched
+                        searchError = null
+                    } else {
+                        searchedUser = null
+                        searchError = "No user found with '$q'"
+                    }
+                    true
                 }
-            } else if (result is com.google.firebase.firestore.DocumentSnapshot) {
-                if (result.exists()) {
-                    val parsed = parseUserProfileFromDoc(result).copy(uid = result.id)
-                    searchedUser = parsed
-                } else {
-                    searchedUser = null
-                    searchError = "No user found with '$q'"
+                if (completed == null) {
+                    searchError = "Search timed out. Please check your connection and try again."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                searchedUser = null
+                searchError = "Search error: ${e.message}"
+            } finally {
+                isSearching = false
             }
-        }.addOnFailureListener { err ->
-            isSearching = false
-            searchedUser = null
-            searchError = "Search error: ${err.message}"
         }
     }
 
@@ -3515,6 +3735,92 @@ fun AdminStaffAndPowerHubSection(
 
                     if (searchError != null) {
                         Text(text = searchError!!, color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Room Search Input Bar (Real-Time Firestore)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1B142B)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, Color(0xFF3B2F50))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("🏠 Search Room by Room ID, Name, or Host UID", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = roomSearchQuery,
+                            onValueChange = { roomSearchQuery = it },
+                            placeholder = { Text("Room ID or Room Name", color = Color.Gray, fontSize = 12.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFF38BDF8),
+                                unfocusedBorderColor = Color(0xFF3B2F50)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { executeRoomSearch(roomSearchQuery) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(52.dp)
+                        ) {
+                            if (isSearchingRoom) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            } else {
+                                Text("Search", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    if (roomSearchError != null) {
+                        Text(text = roomSearchError!!, color = Color(0xFFFF5252), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (searchedRoom != null) {
+                        val r = searchedRoom!!
+                        Surface(
+                            color = Color(0xFF140F20),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("🏠 ${r.title.ifBlank { r.roomName }}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("ID: ${r.id} • Host: ${r.hostName.ifBlank { r.hostUid.take(8) }} • ${if (r.isHostLive) "🔴 LIVE" else "⚪ Offline"}", color = Color.LightGray, fontSize = 11.sp)
+                                Button(
+                                    onClick = {
+                                        val lvl = (levelInjectInput.toIntOrNull() ?: 1).coerceIn(1, 100)
+                                        val roomXp = RoomLevelUpEngine.getThresholdForRoomLevel(lvl)
+                                        val updates = mapOf<String, Any>("roomLevel" to lvl, "roomActivityXp" to roomXp)
+                                        db.collection("rooms").document(r.id).update(updates)
+                                            .addOnSuccessListener {
+                                                if (r.category.isNotBlank()) {
+                                                    db.collection("intent_categories").document(r.category)
+                                                        .collection("rooms").document(r.id).update(updates)
+                                                }
+                                                db.collection("rooms").document(r.id).collection("games").document("room_level_meta")
+                                                    .set(updates, SetOptions.merge())
+                                                Toast.makeText(context, "🏠 Room '${r.title.ifBlank { r.roomName }}' upgraded to Lv.$lvl!", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .addOnFailureListener { e ->
+                                                Toast.makeText(context, "❌ Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                            }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth().height(36.dp)
+                                ) {
+                                    Text("🚀 Set Searched Room to Lv.${levelInjectInput.ifBlank { "1" }}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4016,19 +4322,35 @@ fun AdminStaffAndPowerHubSection(
                                                             Toast.makeText(context, "No rooms found for ${target.name}", Toast.LENGTH_SHORT).show()
                                                         } else {
                                                             fallbackSnaps.documents.forEach { doc ->
-                                                                doc.reference.update(mapOf("roomLevel" to lvl, "roomActivityXp" to roomXp))
+                                                                val roomCat = doc.getString("category") ?: ""
+                                                                val updates = mapOf<String, Any>("roomLevel" to lvl, "roomActivityXp" to roomXp)
+                                                                doc.reference.update(updates)
+                                                                if (roomCat.isNotBlank()) {
+                                                                    db.collection("intent_categories").document(roomCat)
+                                                                        .collection("rooms").document(doc.id).update(updates)
+                                                                }
                                                                 doc.reference.collection("games").document("room_level_meta")
-                                                                    .set(mapOf("roomLevel" to lvl, "roomActivityXp" to roomXp), SetOptions.merge())
+                                                                    .set(updates, SetOptions.merge())
                                                             }
                                                             Toast.makeText(context, "🏠 ${fallbackSnaps.size()} Room(s) upgraded to Lv.$lvl!", Toast.LENGTH_SHORT).show()
                                                         }
                                                     }
+                                                    .addOnFailureListener { e ->
+                                                        isProcessing = false
+                                                        Toast.makeText(context, "❌ Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                                    }
                                             } else {
                                                 isProcessing = false
                                                 snaps.documents.forEach { doc ->
-                                                    doc.reference.update(mapOf("roomLevel" to lvl, "roomActivityXp" to roomXp))
+                                                    val roomCat = doc.getString("category") ?: ""
+                                                    val updates = mapOf<String, Any>("roomLevel" to lvl, "roomActivityXp" to roomXp)
+                                                    doc.reference.update(updates)
+                                                    if (roomCat.isNotBlank()) {
+                                                        db.collection("intent_categories").document(roomCat)
+                                                            .collection("rooms").document(doc.id).update(updates)
+                                                    }
                                                     doc.reference.collection("games").document("room_level_meta")
-                                                        .set(mapOf("roomLevel" to lvl, "roomActivityXp" to roomXp), SetOptions.merge())
+                                                        .set(updates, SetOptions.merge())
                                                 }
                                                 Toast.makeText(context, "🏠 ${snaps.size()} Room(s) upgraded to Lv.$lvl!", Toast.LENGTH_SHORT).show()
                                             }

@@ -32,6 +32,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 data class SocialUserItem(
     val uid: String = "",
+    val userId: String = "",
     val name: String = "",
     val photo: String = "",
     val timestamp: Long = 0L,
@@ -60,6 +61,8 @@ fun SocialConnectionsDialog(
 
     val followingList = remember { mutableStateListOf<SocialUserItem>() }
     val followersList = remember { mutableStateListOf<SocialUserItem>() }
+    val resolvedProfiles = remember { mutableStateMapOf<String, UserProfile>() }
+    var selectedProfileForView by remember { mutableStateOf<UserProfile?>(null) }
     var isLoadingFollowing by remember { mutableStateOf(true) }
     var isLoadingFollowers by remember { mutableStateOf(true) }
 
@@ -73,11 +76,19 @@ fun SocialConnectionsDialog(
                 if (snapshot != null) {
                     val list = snapshot.documents.map { doc ->
                         val uId = doc.getString("hostUid") ?: doc.getString("uid") ?: doc.id
+                        val numericUserId = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: ""
                         val rawName = doc.getString("hostName") ?: doc.getString("name") ?: ""
                         val name = rawName.ifBlank { "Member" }
                         val photo = doc.getString("hostPhoto") ?: doc.getString("photo") ?: ""
                         val time = doc.getLong("timestamp") ?: 0L
-                        SocialUserItem(uid = uId, name = name, photo = photo, timestamp = time, isFollowing = true)
+                        if (uId.isNotBlank() && !resolvedProfiles.containsKey(uId)) {
+                            db.collection("users").document(uId).get().addOnSuccessListener { uDoc ->
+                                if (uDoc.exists()) {
+                                    resolvedProfiles[uId] = parseUserProfileFromDoc(uDoc).copy(uid = uDoc.id)
+                                }
+                            }
+                        }
+                        SocialUserItem(uid = uId, userId = numericUserId, name = name, photo = photo, timestamp = time, isFollowing = true)
                     }
                     followingList.clear()
                     followingList.addAll(list)
@@ -91,11 +102,19 @@ fun SocialConnectionsDialog(
                 if (snapshot != null) {
                     val list = snapshot.documents.map { doc ->
                         val uId = doc.getString("uid") ?: doc.id
+                        val numericUserId = doc.getString("userId")?.takeIf { it.isNotBlank() } ?: ""
                         val rawName = doc.getString("name") ?: ""
                         val name = rawName.ifBlank { "Member" }
                         val photo = doc.getString("photo") ?: ""
                         val time = doc.getLong("timestamp") ?: 0L
-                        SocialUserItem(uid = uId, name = name, photo = photo, timestamp = time, isFollowing = false)
+                        if (uId.isNotBlank() && !resolvedProfiles.containsKey(uId)) {
+                            db.collection("users").document(uId).get().addOnSuccessListener { uDoc ->
+                                if (uDoc.exists()) {
+                                    resolvedProfiles[uId] = parseUserProfileFromDoc(uDoc).copy(uid = uDoc.id)
+                                }
+                            }
+                        }
+                        SocialUserItem(uid = uId, userId = numericUserId, name = name, photo = photo, timestamp = time, isFollowing = false)
                     }
                     followersList.clear()
                     followersList.addAll(list)
@@ -248,13 +267,41 @@ fun SocialConnectionsDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    val resolved = resolvedProfiles[item.uid]
+                                    val displayName = resolved?.name?.takeIf { it.isNotBlank() } ?: item.name.ifBlank { "LiveTogather User" }
+                                    val displayPhoto = resolved?.photo?.takeIf { it.isNotBlank() } ?: item.photo
+                                    val displayUserId = resolved?.userId?.takeIf { it.isNotBlank() }
+                                        ?: item.userId.takeIf { it.isNotBlank() }
+                                        ?: (10000000 + kotlin.math.abs(item.uid.hashCode()) % 90000000).toString()
+
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                if (resolved != null) {
+                                                    selectedProfileForView = resolved
+                                                } else if (item.uid.isNotBlank()) {
+                                                    db.collection("users").document(item.uid).get().addOnSuccessListener { uDoc ->
+                                                        val profile = if (uDoc.exists()) {
+                                                            parseUserProfileFromDoc(uDoc).copy(uid = uDoc.id)
+                                                        } else {
+                                                            UserProfile(
+                                                                uid = item.uid,
+                                                                userId = displayUserId,
+                                                                name = displayName,
+                                                                photo = displayPhoto
+                                                            )
+                                                        }
+                                                        resolvedProfiles[item.uid] = profile
+                                                        selectedProfileForView = profile
+                                                    }
+                                                }
+                                            }
                                     ) {
                                         AsyncImage(
-                                            model = item.photo.ifEmpty { "https://images.unsplash.com/photo-1534528741775-53994a69daeb" },
-                                            contentDescription = item.name,
+                                            model = displayPhoto.ifEmpty { "https://images.unsplash.com/photo-1534528741775-53994a69daeb" },
+                                            contentDescription = displayName,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
                                                 .size(46.dp)
@@ -264,7 +311,7 @@ fun SocialConnectionsDialog(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column {
                                             Text(
-                                                text = item.name.ifBlank { "LiveTogather User" },
+                                                text = displayName,
                                                 color = Color.White,
                                                 fontSize = 13.5.sp,
                                                 fontWeight = FontWeight.Bold,
@@ -273,7 +320,7 @@ fun SocialConnectionsDialog(
                                             )
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
-                                                text = "ID: ${item.uid.take(8)}",
+                                                text = "ID: $displayUserId",
                                                 color = Color(0xFFFFD700),
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Medium
@@ -368,5 +415,20 @@ fun SocialConnectionsDialog(
                 }
             }
         }
+    }
+
+    if (selectedProfileForView != null) {
+        UserFullProfileDialog(
+            profile = selectedProfileForView!!,
+            viewer = currentUser,
+            onDismiss = { selectedProfileForView = null },
+            onDirectMessage = if (onOpenUserChat != null) {
+                { member ->
+                    val target = selectedProfileForView!!
+                    selectedProfileForView = null
+                    onOpenUserChat(target)
+                }
+            } else null
+        )
     }
 }

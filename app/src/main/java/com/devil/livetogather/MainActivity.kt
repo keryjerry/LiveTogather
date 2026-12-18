@@ -901,21 +901,58 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             searchRoomResults.clear()
             searchRoomResults.addAll(local)
 
-            // 2. Exact match lookup from Firestore if room is not cached locally
+            // 2. Debounced Firestore lookup with timeout so spinner never hangs
             isSearching = local.isEmpty()
-            db.collection("rooms").whereEqualTo("roomId", q).limit(10).get()
-                .addOnSuccessListener { exactDocs ->
-                    isSearching = false
+            kotlinx.coroutines.delay(250)
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                    val found = mutableListOf<RoomItem>()
+                    val exactDocs = try {
+                        db.collection("rooms").whereEqualTo("roomId", q).limit(10).get().await()
+                    } catch (_: Exception) { null }
                     if (exactDocs != null && !exactDocs.isEmpty) {
-                        val list = exactDocs.documents.mapNotNull { parseRoomFromDoc(it) }
-                        for (item in list) {
-                            if (searchRoomResults.none { it.id == item.id }) {
-                                searchRoomResults.add(item)
+                        found.addAll(exactDocs.documents.mapNotNull { parseRoomFromDoc(it) })
+                    }
+                    if (found.isEmpty()) {
+                        val directDoc = try {
+                            db.collection("rooms").document(q).get().await()
+                        } catch (_: Exception) { null }
+                        if (directDoc != null && directDoc.exists()) {
+                            parseRoomFromDoc(directDoc)?.let { found.add(it) }
+                        }
+                    }
+                    if (found.isEmpty()) {
+                        val scanDocs = try {
+                            db.collection("rooms").limit(200).get().await()
+                        } catch (_: Exception) {
+                            try {
+                                db.collection("rooms").limit(200).get(com.google.firebase.firestore.Source.CACHE).await()
+                            } catch (_: Exception) { null }
+                        }
+                        if (scanDocs != null) {
+                            for (doc in scanDocs.documents) {
+                                val r = parseRoomFromDoc(doc) ?: continue
+                                if (r.hostUid.startsWith("dummy") || doc.id.startsWith("dummy")) continue
+                                if (r.id.contains(q, ignoreCase = true) ||
+                                    r.roomId.contains(q, ignoreCase = true) ||
+                                    r.title.contains(q, ignoreCase = true) ||
+                                    r.roomName.contains(q, ignoreCase = true) ||
+                                    r.hostName.contains(q, ignoreCase = true)
+                                ) {
+                                    found.add(r)
+                                }
                             }
                         }
                     }
+                    for (item in found) {
+                        if (searchRoomResults.none { it.id == item.id }) {
+                            searchRoomResults.add(item)
+                        }
+                    }
                 }
-                .addOnFailureListener { isSearching = false }
+            } finally {
+                isSearching = false
+            }
         } else {
             // 1. Instant local search from discoverProfiles + currentUser
             val allUsersList = (discoverProfiles + currentUser).distinctBy { it.uid }
@@ -928,34 +965,65 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             searchUserResults.clear()
             searchUserResults.addAll(local)
 
-            // 2. Query Firestore by 8-digit userId or uid
+            // 2. Debounced Firestore lookup by userId, email, uid, or parsed profile scan
             isSearching = local.isEmpty()
-            if (q.all { it.isDigit() } && q.length >= 3) {
-                db.collection("users").whereEqualTo("userId", q).limit(10).get()
-                    .addOnSuccessListener { exactDocs ->
-                        isSearching = false
+            kotlinx.coroutines.delay(250)
+            try {
+                kotlinx.coroutines.withTimeoutOrNull(8000L) {
+                    val found = mutableListOf<UserProfile>()
+                    if (q.all { it.isDigit() } && q.length >= 3) {
+                        val exactDocs = try {
+                            db.collection("users").whereEqualTo("userId", q).limit(10).get().await()
+                        } catch (_: Exception) { null }
                         if (exactDocs != null && !exactDocs.isEmpty) {
-                            val list = exactDocs.documents.mapNotNull { parseUserProfileFromDoc(it) }
-                            for (item in list) {
-                                if (searchUserResults.none { it.uid == item.uid }) {
-                                    searchUserResults.add(item)
+                            found.addAll(exactDocs.documents.mapNotNull { parseUserProfileFromDoc(it) })
+                        }
+                    } else if (q.contains("@")) {
+                        val emailDocs = try {
+                            db.collection("users").whereEqualTo("email", q.lowercase()).limit(5).get().await()
+                        } catch (_: Exception) { null }
+                        if (emailDocs != null && !emailDocs.isEmpty) {
+                            found.addAll(emailDocs.documents.mapNotNull { parseUserProfileFromDoc(it) })
+                        }
+                    } else {
+                        val directDoc = try {
+                            db.collection("users").document(q).get().await()
+                        } catch (_: Exception) { null }
+                        if (directDoc != null && directDoc.exists()) {
+                            parseUserProfileFromDoc(directDoc)?.let { found.add(it) }
+                        }
+                    }
+                    if (found.isEmpty()) {
+                        val scanDocs = try {
+                            db.collection("users").limit(250).get().await()
+                        } catch (_: Exception) {
+                            try {
+                                db.collection("users").limit(250).get(com.google.firebase.firestore.Source.CACHE).await()
+                            } catch (_: Exception) { null }
+                        }
+                        if (scanDocs != null) {
+                            for (doc in scanDocs.documents) {
+                                if (doc.id.startsWith("dummy") || doc.id.startsWith("seed_")) continue
+                                val u = parseUserProfileFromDoc(doc)
+                                if (u.uid.contains(q, ignoreCase = true) ||
+                                    u.userId.contains(q, ignoreCase = true) ||
+                                    u.name.contains(q, ignoreCase = true) ||
+                                    u.email.contains(q, ignoreCase = true) ||
+                                    u.city.contains(q, ignoreCase = true)
+                                ) {
+                                    found.add(u)
                                 }
                             }
                         }
                     }
-                    .addOnFailureListener { isSearching = false }
-            } else {
-                db.collection("users").document(q).get()
-                    .addOnSuccessListener { doc ->
-                        isSearching = false
-                        if (doc != null && doc.exists()) {
-                            val u = parseUserProfileFromDoc(doc)
-                            if (u != null && searchUserResults.none { it.uid == u.uid }) {
-                                searchUserResults.add(u)
-                            }
+                    for (item in found) {
+                        if (searchUserResults.none { it.uid == item.uid }) {
+                            searchUserResults.add(item)
                         }
                     }
-                    .addOnFailureListener { isSearching = false }
+                }
+            } finally {
+                isSearching = false
             }
         }
     }
@@ -2143,24 +2211,8 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
 
                                 val isRoomAdminCandidate = currentUserId.isNotBlank() && currentUserId in room.adminUserIds
                                 val isHostOrAdmin = isHostCandidate || isRoomAdminCandidate
-                                val isHeartbeatStale = room.lastHostHeartbeat > 0L && (System.currentTimeMillis() - room.lastHostHeartbeat > 30 * 60 * 1000L)
 
-                                if (!isHostOrAdmin && (!room.isHostLive || !room.isLive || room.isEnded || isHeartbeatStale || room.statusMessage.contains("OFFLINE", ignoreCase = true) || room.statusMessage.contains("CLOSED", ignoreCase = true))) {
-                                    if (isHeartbeatStale || room.isHostLive) {
-                                        val closeMap = mapOf<String, Any>(
-                                            "isLive" to false,
-                                            "isHostLive" to false,
-                                            "isEnded" to true,
-                                            "isPlaying" to false,
-                                            "watchPartyIsPlaying" to false,
-                                            "statusMessage" to "Room is closed"
-                                        )
-                                        db.collection("rooms").document(room.id).update(closeMap)
-                                        if (room.category.isNotBlank()) {
-                                            db.collection("intent_categories").document(room.category)
-                                                .collection("rooms").document(room.id).update(closeMap)
-                                        }
-                                    }
+                                if (!isHostOrAdmin && (!room.isHostLive || !room.isLive || room.isEnded || room.statusMessage.contains("OFFLINE", ignoreCase = true) || room.statusMessage.contains("CLOSED", ignoreCase = true))) {
                                     Toast.makeText(context, "🚫 Room is closed • Host & Admin are offline", Toast.LENGTH_SHORT).show()
                                     return@LiveTogetherHomeScreen
                                 }
@@ -2188,7 +2240,9 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                         "isLive" to true,
                                         "isHostLive" to true,
                                         "isEnded" to false,
+                                        "isSetOfflineByHost" to false,
                                         "endedAt" to 0L,
+                                        "lastHostHeartbeat" to System.currentTimeMillis(),
                                         "statusMessage" to "LIVE NOW"
                                     )
                                     if (room.hostId.isBlank()) {
@@ -2664,24 +2718,8 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     val isRoomAdminCandidate = currentUserId.isNotBlank() && currentUserId in room.adminUserIds
                     val isHostOrAdmin = isHostCandidate || isRoomAdminCandidate
                     val canActuallyHost = !isHostCandidate || currentUser.canHostRoom()
-                    val isHeartbeatStale = room.lastHostHeartbeat > 0L && (System.currentTimeMillis() - room.lastHostHeartbeat > 30 * 60 * 1000L)
 
-                    if (!isHostOrAdmin && (!room.isHostLive || !room.isLive || room.isEnded || isHeartbeatStale || room.statusMessage.contains("OFFLINE", ignoreCase = true) || room.statusMessage.contains("CLOSED", ignoreCase = true))) {
-                        if (isHeartbeatStale || room.isHostLive) {
-                            val closeMap = mapOf<String, Any>(
-                                "isLive" to false,
-                                "isHostLive" to false,
-                                "isEnded" to true,
-                                "isPlaying" to false,
-                                "watchPartyIsPlaying" to false,
-                                "statusMessage" to "Room is closed"
-                            )
-                            db.collection("rooms").document(room.id).update(closeMap)
-                            if (room.category.isNotBlank()) {
-                                db.collection("intent_categories").document(room.category)
-                                    .collection("rooms").document(room.id).update(closeMap)
-                            }
-                        }
+                    if (!isHostOrAdmin && (!room.isHostLive || !room.isLive || room.isEnded || room.statusMessage.contains("OFFLINE", ignoreCase = true) || room.statusMessage.contains("CLOSED", ignoreCase = true))) {
                         Toast.makeText(context, "🚫 Room is closed • Host & Admin are offline", Toast.LENGTH_SHORT).show()
                         return@CategoryHubLobbyDialog
                     }
@@ -2709,7 +2747,9 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                             "isLive" to true,
                             "isHostLive" to true,
                             "isEnded" to false,
+                            "isSetOfflineByHost" to false,
                             "endedAt" to 0L,
+                            "lastHostHeartbeat" to System.currentTimeMillis(),
                             "statusMessage" to "LIVE NOW"
                         )
                         if (room.hostId.isBlank()) {

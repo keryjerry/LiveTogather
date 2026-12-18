@@ -4216,7 +4216,7 @@ fun RoomMemberProfileSheet(
 }
 
 @Composable
-private fun UserFullProfileDialog(
+fun UserFullProfileDialog(
     profile: UserProfile,
     viewer: UserProfile,
     onDismiss: () -> Unit,
@@ -5571,7 +5571,7 @@ fun RoomSettingsDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(allBlockedIds, key = { it }) { bUid ->
-                                val bName = blockedUserNames[bUid] ?: "User ID: ${bUid.take(8)}"
+                                val bName = blockedUserNames[bUid] ?: "User ID: ${(10000000 + kotlin.math.abs(bUid.hashCode()) % 90000000)}"
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = rowObsidian,
@@ -8313,9 +8313,22 @@ fun AudioHangoutRoomDialog(
                 "isLive" to true,
                 "isHostLive" to true,
                 "isEnded" to false,
+                "isSetOfflineByHost" to false,
                 "endedAt" to 0L,
+                "lastHostHeartbeat" to System.currentTimeMillis(),
                 "statusMessage" to "LIVE NOW"
             )
+            // Ensure host presence in members subcollection is fresh
+            db.collection("rooms").document(room.id).collection("members").document(currentUser.uid)
+                .set(
+                    RoomMember(
+                        uid = currentUser.uid,
+                        name = currentUser.name,
+                        photoUrl = currentUser.photo,
+                        joinedAt = System.currentTimeMillis(),
+                        role = "host"
+                    )
+                )
             if (room.hostId.isBlank() || room.hostId == currentUser.uid) {
                 hostUpdates["hostId"] = currentUser.uid
                 hostUpdates["hostUid"] = currentUser.uid
@@ -8644,7 +8657,7 @@ fun AudioHangoutRoomDialog(
                             (it.joinedAt == 0L || (now - it.joinedAt <= roomInactivityLimitMs))
                     }
                     val isExplicitlyClosedByHost = isSetOfflineByHost || isEnded || !isLive
-                    val isRoomClosed = isExplicitlyClosedByHost || isHeartbeatExpired || (!isHostLive && !hasAdminPresent)
+                    val isRoomClosed = isExplicitlyClosedByHost || (isHeartbeatExpired && !isHostLive)
 
                     if ((isExplicitlyClosedByHost && !isUserHost) || (isRoomClosed && !isUserHost && !isUserAdmin)) {
                         if (isHeartbeatExpired) {
@@ -8744,7 +8757,8 @@ fun AudioHangoutRoomDialog(
                     val list = snapshot.documents.mapNotNull { doc ->
                         val m = doc.toObject(RoomMember::class.java)
                         if (m != null) {
-                            if (m.joinedAt > 0L && (now - m.joinedAt > roomInactivityLimitMs)) {
+                            val isMemberHostOrAdmin = m.uid == targetHostId || m.role.equals("host", ignoreCase = true) || m.uid in room.adminUserIds
+                            if (!isMemberHostOrAdmin && m.joinedAt > 0L && (now - m.joinedAt > roomInactivityLimitMs)) {
                                 doc.reference.delete()
                                 null
                             } else {
@@ -8765,8 +8779,8 @@ fun AudioHangoutRoomDialog(
                     val isHostOrAdminPresent = list.any { m ->
                         m.uid == targetHostId || m.role.equals("host", ignoreCase = true) || m.uid in room.adminUserIds
                     }
-                    if (!isUserHost && !isUserAdmin && !isHostOrAdminPresent) {
-                        // Neither Host nor Admin is in the room -> auto-close room in Firestore & exit immediately!
+                    if (!isUserHost && !isUserAdmin && !isHostOrAdminPresent && (!room.isHostLive || !room.isLive || room.isEnded)) {
+                        // Neither Host nor Admin is in the room and room is not live -> auto-close room in Firestore & exit immediately!
                         val closeUpdates = mapOf<String, Any>(
                             "isLive" to false,
                             "isHostLive" to false,

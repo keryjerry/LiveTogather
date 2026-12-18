@@ -12,8 +12,8 @@ android {
         applicationId = "com.devil.livetogather"
         minSdk = 26
         targetSdk = 36
-        versionCode = 116
-        versionName = "1.0.115"
+        versionCode = 118
+        versionName = "1.0.117"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
