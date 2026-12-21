@@ -12412,7 +12412,7 @@ fun PostMomentDialog(
                         if (rejectedLongVideoSec != null) {
                             Toast.makeText(
                                 context,
-                                "⚠️ Reel video maximum 1.5 minutes (90 sec) allowed! Selected video is ${rejectedLongVideoSec}s.",
+                                "⚠️ Reel video maximum 45 seconds allowed! Selected video is ${rejectedLongVideoSec}s.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -12420,7 +12420,7 @@ fun PostMomentDialog(
                             pickedMediaUrls.addAll(newUrls)
                             Toast.makeText(context, "${newUrls.size} media item(s) ready to share!", Toast.LENGTH_SHORT).show()
                         } else if (rejectedLongVideoSec == null) {
-                            Toast.makeText(context, "Media upload failed. Choose a photo or ≤1.5 min Reel video.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Media upload failed. Choose a photo or ≤45s Reel video.", Toast.LENGTH_SHORT).show()
                         }
                     }
                 } catch (e: Throwable) {
@@ -12702,7 +12702,17 @@ fun EditMomentDialog(
                     val remainingSlots = (6 - pickedMediaUrls.size).coerceAtLeast(0)
                     val batch = uris.take(remainingSlots)
                     val newUrls = mutableListOf<String>()
+                    var rejectedLongVideoSec: Int? = null
                     batch.forEachIndexed { index, uri ->
+                        val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+                        val isVideoPick = mime.startsWith("video/") || isInstagramMomentVideo(uri.toString())
+                        if (isVideoPick) {
+                            val (isValidDuration, durationSec) = validateReelVideoDuration(context, uri)
+                            if (!isValidDuration) {
+                                rejectedLongVideoSec = durationSec
+                                return@forEachIndexed
+                            }
+                        }
                         withContext(Dispatchers.Main) {
                             uploadStatusText = "Uploading ${index + 1}/${batch.size}..."
                         }
@@ -12712,11 +12722,18 @@ fun EditMomentDialog(
                         }
                     }
                     withContext(Dispatchers.Main) {
+                        if (rejectedLongVideoSec != null) {
+                            Toast.makeText(
+                                context,
+                                "⚠️ Reel video maximum 45 seconds allowed! Selected video is ${rejectedLongVideoSec}s.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                         if (newUrls.isNotEmpty()) {
                             pickedMediaUrls.addAll(newUrls)
                             Toast.makeText(context, "${newUrls.size} media item(s) added!", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Media upload failed. Choose an image or video.", Toast.LENGTH_SHORT).show()
+                        } else if (rejectedLongVideoSec == null) {
+                            Toast.makeText(context, "Media upload failed. Choose a photo or ≤45s Reel video.", Toast.LENGTH_SHORT).show()
                         }
                     }
                 } catch (e: Throwable) {

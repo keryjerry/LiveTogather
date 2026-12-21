@@ -7,12 +7,16 @@ import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,8 +52,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -68,7 +80,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-const val MAX_MOMENT_REEL_DURATION_MS = 90_000L // Strict 1.5 minutes (90 seconds) maximum for Reels!
+const val MAX_MOMENT_REEL_DURATION_MS = 45_000L // Strict 45 seconds maximum for Reels!
 
 fun isInstagramMomentVideo(url: String): Boolean {
     val lower = url.lowercase()
@@ -167,7 +179,7 @@ fun InstagramMomentsScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Share your first Reel video (up to 1.5 minutes)!",
+                            text = "Share your first Reel video (up to 45 seconds)!",
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -180,7 +192,7 @@ fun InstagramMomentsScreen(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Create Reel (Max 1.5 min)", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Create Reel (Max 45s)", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -209,7 +221,7 @@ fun InstagramMomentsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("No moments shared yet", color = Color(0xFF151726), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text("Tap + at the top right to share photos or a 1.5 min Reel!", color = Color(0xFF8B90A7), fontSize = 13.sp, textAlign = TextAlign.Center)
+                        Text("Tap + at the top right to share photos or a 45s Reel!", color = Color(0xFF8B90A7), fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 }
             } else {
@@ -424,19 +436,16 @@ private fun InstagramFullBleedPostItem(
         else emptyList()
     }
 
-    // Double-Tap Heart Animation State (True Instagram UX!)
+    // Double-Tap Heart Animation State (Instagram-style bounce + Green->Blue->Pink->Red burst!)
     var showDoubleTapHeart by remember { mutableStateOf(false) }
-    val heartScale by animateFloatAsState(
-        targetValue = if (showDoubleTapHeart) 1.15f else 0.2f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-        label = "igHeartScale"
-    )
+    var doubleTapBurstKey by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val triggerDoubleTapLike = {
         if (!isLikedByMe) onLikeMoment(item)
+        doubleTapBurstKey++
         showDoubleTapHeart = true
         scope.launch {
-            delay(650L)
+            delay(1050L)
             showDoubleTapHeart = false
         }
     }
@@ -604,26 +613,16 @@ private fun InstagramFullBleedPostItem(
                     }
                 }
 
-                // Double-Tap Heart Burst Overlay
-                androidx.compose.animation.AnimatedVisibility(
+                // Double-Tap Heart Burst Overlay (Bounce + Green -> Blue -> Pink -> Red)
+                InstagramDoubleTapHeartBurstOverlay(
                     visible = showDoubleTapHeart,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    burstKey = doubleTapBurstKey,
                     modifier = Modifier.align(Alignment.Center)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.94f),
-                        modifier = Modifier
-                            .size(96.dp)
-                            .scale(heartScale)
-                    )
-                }
+                )
             }
         }
 
-        // 3. Instagram Action Row (Like, Comment, Share on Left; Bookmark on Right)
+        // 3. Custom Gen-Z Luxury Action Row (Like, Comment, Share on Left; Box Save on Right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -635,36 +634,30 @@ private fun InstagramFullBleedPostItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Icon(
-                    imageVector = if (isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = "Like",
-                    tint = if (isLikedByMe) Color(0xFFFF2E63) else Color(0xFF111322),
+                GenZHeartIcon(
+                    isLiked = isLikedByMe,
+                    tint = if (isLikedByMe) Color(0xFFFF2D55) else Color(0xFF111322),
                     modifier = Modifier
                         .size(26.dp)
                         .clickable { onLikeMoment(item) }
                 )
-                Icon(
-                    imageVector = Icons.Default.ChatBubbleOutline,
-                    contentDescription = "Comment",
+                GenZCommentIcon(
+                    tint = Color(0xFF111322),
+                    modifier = Modifier
+                        .size(25.dp)
+                        .clickable { onCommentMoment(item) }
+                )
+                GenZShareIcon(
                     tint = Color(0xFF111322),
                     modifier = Modifier
                         .size(24.dp)
-                        .clickable { onCommentMoment(item) }
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Share",
-                    tint = Color(0xFF111322),
-                    modifier = Modifier
-                        .size(23.dp)
                         .clickable { onShareMoment() }
                 )
             }
 
-            Icon(
-                imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                contentDescription = "Save",
-                tint = Color(0xFF111322),
+            GenZSaveBoxIcon(
+                isSaved = isSaved,
+                tint = if (isSaved) Color(0xFFD97706) else Color(0xFF111322),
                 modifier = Modifier
                     .size(25.dp)
                     .clickable(onClick = onToggleSave)
@@ -809,6 +802,7 @@ private fun InstagramVerticalReelsPager(
         }
         val isLiked = item.likedByUsers.contains(currentUserId)
         var showHeart by remember { mutableStateOf(false) }
+        var reelBurstKey by remember { mutableIntStateOf(0) }
         val scope = rememberCoroutineScope()
 
         Box(
@@ -819,9 +813,10 @@ private fun InstagramVerticalReelsPager(
                     detectTapGestures(
                         onDoubleTap = {
                             if (!isLiked) onLikeMoment(item)
+                            reelBurstKey++
                             showHeart = true
                             scope.launch {
-                                delay(650L)
+                                delay(1050L)
                                 showHeart = false
                             }
                         },
@@ -876,32 +871,28 @@ private fun InstagramVerticalReelsPager(
                 verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onLikeMoment(item) }) {
-                    Icon(
-                        imageVector = if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "Like",
-                        tint = if (isLiked) Color(0xFFFF2E63) else Color.White,
+                    GenZHeartIcon(
+                        isLiked = isLiked,
+                        tint = if (isLiked) Color(0xFFFF2D55) else Color.White,
                         modifier = Modifier.size(30.dp)
                     )
                     Text("${item.likes}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onCommentMoment(item) }) {
-                    Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Comment", tint = Color.White, modifier = Modifier.size(28.dp))
+                    GenZCommentIcon(tint = Color.White, modifier = Modifier.size(28.dp))
                     Text("${item.commentCount}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    contentDescription = "Share",
+                GenZShareIcon(
                     tint = Color.White,
                     modifier = Modifier.size(26.dp).clickable { onShareMoment(item) }
                 )
 
                 val isSaved = item.id in savedMomentIds
-                Icon(
-                    imageVector = if (isSaved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                    contentDescription = "Save",
-                    tint = Color.White,
+                GenZSaveBoxIcon(
+                    isSaved = isSaved,
+                    tint = if (isSaved) Color(0xFFFBBF24) else Color.White,
                     modifier = Modifier.size(26.dp).clickable {
                         if (isSaved) savedMomentIds.remove(item.id) else savedMomentIds.add(item.id)
                     }
@@ -952,14 +943,11 @@ private fun InstagramVerticalReelsPager(
                 }
             }
 
-            androidx.compose.animation.AnimatedVisibility(
+            InstagramDoubleTapHeartBurstOverlay(
                 visible = showHeart,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                burstKey = reelBurstKey,
                 modifier = Modifier.align(Alignment.Center)
-            ) {
-                Icon(Icons.Default.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(104.dp))
-            }
+            )
         }
     }
 }
@@ -977,5 +965,277 @@ private fun shareMomentExternally(context: android.content.Context, item: Moment
         context.startActivity(Intent.createChooser(sendIntent, "Share Moment"))
     } catch (_: Throwable) {
         Toast.makeText(context, "Could not open share sheet.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun GenZHeartIcon(
+    isLiked: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val heartPath = Path().apply {
+            moveTo(w * 0.50f, h * 0.86f)
+            cubicTo(w * 0.44f, h * 0.83f, w * 0.11f, h * 0.62f, w * 0.11f, h * 0.36f)
+            cubicTo(w * 0.11f, h * 0.19f, w * 0.24f, h * 0.12f, w * 0.36f, h * 0.14f)
+            cubicTo(w * 0.44f, h * 0.15f, w * 0.48f, h * 0.22f, w * 0.50f, h * 0.28f)
+            cubicTo(w * 0.53f, h * 0.20f, w * 0.59f, h * 0.13f, w * 0.68f, h * 0.13f)
+            cubicTo(w * 0.80f, h * 0.14f, w * 0.89f, h * 0.24f, w * 0.88f, h * 0.38f)
+            cubicTo(w * 0.86f, h * 0.62f, w * 0.56f, h * 0.82f, w * 0.50f, h * 0.86f)
+            close()
+        }
+        if (isLiked) {
+            drawPath(path = heartPath, color = tint)
+            val gleamPath = Path().apply {
+                moveTo(w * 0.26f, h * 0.32f)
+                cubicTo(w * 0.28f, h * 0.25f, w * 0.34f, h * 0.23f, w * 0.39f, h * 0.25f)
+            }
+            drawPath(
+                path = gleamPath,
+                color = Color.White.copy(alpha = 0.72f),
+                style = Stroke(width = w * 0.06f, cap = StrokeCap.Round)
+            )
+        } else {
+            drawPath(
+                path = heartPath,
+                color = tint,
+                style = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            val accentPath = Path().apply {
+                moveTo(w * 0.26f, h * 0.32f)
+                cubicTo(w * 0.28f, h * 0.26f, w * 0.33f, h * 0.24f, w * 0.37f, h * 0.26f)
+            }
+            drawPath(
+                path = accentPath,
+                color = tint.copy(alpha = 0.65f),
+                style = Stroke(width = w * 0.055f, cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GenZCommentIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.082f
+        val bubble = Path().apply {
+            moveTo(w * 0.24f, h * 0.16f)
+            lineTo(w * 0.76f, h * 0.16f)
+            quadraticTo(w * 0.88f, h * 0.16f, w * 0.88f, h * 0.28f)
+            lineTo(w * 0.88f, h * 0.64f)
+            quadraticTo(w * 0.88f, h * 0.76f, w * 0.76f, h * 0.76f)
+            lineTo(w * 0.44f, h * 0.76f)
+            lineTo(w * 0.24f, h * 0.88f)
+            lineTo(w * 0.26f, h * 0.76f)
+            lineTo(w * 0.24f, h * 0.76f)
+            quadraticTo(w * 0.12f, h * 0.76f, w * 0.12f, h * 0.64f)
+            lineTo(w * 0.12f, h * 0.28f)
+            quadraticTo(w * 0.12f, h * 0.16f, w * 0.24f, h * 0.16f)
+            close()
+        }
+        drawPath(
+            path = bubble,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.30f, h * 0.40f),
+            end = Offset(w * 0.70f, h * 0.40f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.85f),
+            start = Offset(w * 0.30f, h * 0.54f),
+            end = Offset(w * 0.56f, h * 0.54f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun GenZShareIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.082f
+        val plane = Path().apply {
+            moveTo(w * 0.88f, h * 0.16f)
+            lineTo(w * 0.12f, h * 0.44f)
+            lineTo(w * 0.44f, h * 0.56f)
+            lineTo(w * 0.56f, h * 0.88f)
+            lineTo(w * 0.88f, h * 0.16f)
+            close()
+        }
+        drawPath(
+            path = plane,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.44f, h * 0.56f),
+            end = Offset(w * 0.85f, h * 0.19f),
+            strokeWidth = stroke * 0.85f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun GenZSaveBoxIcon(
+    isSaved: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = w * 0.082f
+        val boxCorner = CornerRadius(w * 0.22f, h * 0.22f)
+        if (isSaved) {
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(w * 0.14f, h * 0.14f),
+                size = Size(w * 0.72f, h * 0.72f),
+                cornerRadius = boxCorner
+            )
+            val innerRibbon = Path().apply {
+                moveTo(w * 0.35f, h * 0.28f)
+                lineTo(w * 0.65f, h * 0.28f)
+                lineTo(w * 0.65f, h * 0.72f)
+                lineTo(w * 0.50f, h * 0.60f)
+                lineTo(w * 0.35f, h * 0.72f)
+                close()
+            }
+            drawPath(path = innerRibbon, color = Color.White)
+        } else {
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(w * 0.14f, h * 0.14f),
+                size = Size(w * 0.72f, h * 0.72f),
+                cornerRadius = boxCorner,
+                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            val innerRibbon = Path().apply {
+                moveTo(w * 0.36f, h * 0.29f)
+                lineTo(w * 0.64f, h * 0.29f)
+                lineTo(w * 0.64f, h * 0.71f)
+                lineTo(w * 0.50f, h * 0.60f)
+                lineTo(w * 0.36f, h * 0.71f)
+                close()
+            }
+            drawPath(
+                path = innerRibbon,
+                color = tint,
+                style = Stroke(width = stroke * 0.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun InstagramDoubleTapHeartBurstOverlay(
+    visible: Boolean,
+    burstKey: Int,
+    modifier: Modifier = Modifier
+) {
+    if (!visible) return
+
+    val progress = remember(burstKey) { Animatable(0f) }
+    LaunchedEffect(burstKey) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1000, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val p = progress.value
+    val green = Color(0xFF22C55E)
+    val blue = Color(0xFF38BDF8)
+    val pink = Color(0xFFEC4899)
+    val red = Color(0xFFFF2D55)
+
+    val activeColor = when {
+        p < 0.25f -> lerp(green, blue, p / 0.25f)
+        p < 0.55f -> lerp(blue, pink, (p - 0.25f) / 0.30f)
+        p < 0.80f -> lerp(pink, red, (p - 0.55f) / 0.25f)
+        else -> red
+    }
+
+    val heartScale = when {
+        p < 0.18f -> 0.25f + (p / 0.18f) * 1.15f
+        p < 0.38f -> 1.40f - ((p - 0.18f) / 0.20f) * 0.28f
+        p < 0.62f -> 1.12f + ((p - 0.38f) / 0.24f) * 0.20f
+        p < 0.85f -> 1.32f - ((p - 0.62f) / 0.23f) * 0.22f
+        else -> 1.10f * (1f - ((p - 0.85f) / 0.15f) * 0.25f)
+    }
+    val heartAlpha = when {
+        p < 0.10f -> p / 0.10f
+        p > 0.82f -> (1f - (p - 0.82f) / 0.18f).coerceIn(0f, 1f)
+        else -> 1f
+    }
+
+    Canvas(modifier = modifier.size(210.dp)) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+
+        // Expanding shockwave ring
+        val ringRadius = size.minDimension * (0.14f + p * 0.34f)
+        val ringAlpha = (1f - p).coerceIn(0f, 1f) * 0.85f
+        drawCircle(
+            color = activeColor.copy(alpha = ringAlpha),
+            radius = ringRadius,
+            center = Offset(cx, cy),
+            style = Stroke(width = 5.dp.toPx() * (1f - p * 0.6f))
+        )
+
+        // 12 radial burst sparks (Green, Blue, Pink, Red)
+        val sparkColors = listOf(green, blue, pink, red)
+        val sparkAlpha = (1f - ((p - 0.15f) / 0.75f)).coerceIn(0f, 1f)
+        if (sparkAlpha > 0f) {
+            for (i in 0 until 12) {
+                val angle = (i / 12.0) * Math.PI * 2.0
+                val dist = size.minDimension * (0.12f + p * (0.30f + (i % 3) * 0.06f))
+                val sx = cx + (kotlin.math.cos(angle) * dist).toFloat()
+                val sy = cy + (kotlin.math.sin(angle) * dist).toFloat()
+                drawCircle(
+                    color = sparkColors[i % sparkColors.size].copy(alpha = sparkAlpha),
+                    radius = (4.5f - p * 2.5f).coerceAtLeast(1.5f).dp.toPx(),
+                    center = Offset(sx, sy)
+                )
+            }
+        }
+
+        // Bouncing & color-morphing center Heart
+        val hw = size.width * 0.48f * heartScale
+        val hh = size.height * 0.48f * heartScale
+        val left = cx - hw / 2f
+        val top = cy - hh / 2f
+        val heartPath = Path().apply {
+            moveTo(left + hw * 0.50f, top + hh * 0.88f)
+            cubicTo(left + hw * 0.43f, top + hh * 0.84f, left + hw * 0.08f, top + hh * 0.61f, left + hw * 0.08f, top + hh * 0.35f)
+            cubicTo(left + hw * 0.08f, top + hh * 0.16f, left + hw * 0.23f, top + hh * 0.10f, left + hw * 0.36f, top + hh * 0.12f)
+            cubicTo(left + hw * 0.44f, top + hh * 0.14f, left + hw * 0.48f, top + hh * 0.21f, left + hw * 0.50f, top + hh * 0.27f)
+            cubicTo(left + hw * 0.53f, top + hh * 0.19f, left + hw * 0.60f, top + hh * 0.12f, left + hw * 0.69f, top + hh * 0.12f)
+            cubicTo(left + hw * 0.82f, top + hh * 0.13f, left + hw * 0.92f, top + hh * 0.23f, left + hw * 0.91f, top + hh * 0.38f)
+            cubicTo(left + hw * 0.88f, top + hh * 0.62f, left + hw * 0.57f, top + hh * 0.83f, left + hw * 0.50f, top + hh * 0.88f)
+            close()
+        }
+        drawPath(path = heartPath, color = activeColor.copy(alpha = heartAlpha))
     }
 }

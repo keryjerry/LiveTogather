@@ -112,9 +112,28 @@ object ImageUploadManager {
         val storageRef = FirebaseStorage.getInstance().reference
             .child("moments/${UUID.randomUUID()}.$extension")
         val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+        var tempCacheFile: java.io.File? = null
         return try {
+            val uploadUri = try {
+                val tmp = java.io.File.createTempFile("reel_upload_", ".$extension", context.cacheDir)
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+                if (tmp.exists() && tmp.length() > 0L) {
+                    tempCacheFile = tmp
+                    Uri.fromFile(tmp)
+                } else {
+                    tmp.delete()
+                    uri
+                }
+            } catch (copyErr: Exception) {
+                Log.w(TAG, "Temp cache copy skipped (${copyErr.message}), using direct URI")
+                uri
+            }
             try {
-                storageRef.putFile(uri, metadata).await()
+                storageRef.putFile(uploadUri, metadata).await()
             } catch (putFileErr: Exception) {
                 Log.w(TAG, "putFile failed (${putFileErr.message}), falling back to putStream")
                 context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -125,6 +144,10 @@ object ImageUploadManager {
         } catch (e: Exception) {
             Log.e(TAG, "Reel video upload failed: ${e.message}", e)
             null
+        } finally {
+            try {
+                tempCacheFile?.delete()
+            } catch (_: Exception) {}
         }
     }
 
