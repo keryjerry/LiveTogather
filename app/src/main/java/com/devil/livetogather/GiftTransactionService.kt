@@ -67,6 +67,8 @@ object GiftTransactionService {
             var newSenderDiamonds = currentDiamonds
             var senderBackpackToUpdate: Map<String, Int>? = null
             var senderFieldUpdates: Map<String, Any>? = null
+            notificationsToDispatch.clear()
+            creatorHistoryToDispatch.clear()
 
             if (fromBackpack) {
                 // Deduct from sender's backpack inventory
@@ -123,9 +125,8 @@ object GiftTransactionService {
             // --- STEP D: PROCESS RECIPIENT DATA & CALCULATE COMMISSIONS ---
             val recipientNames = mutableListOf<String>()
             var totalHostCommission = 0.0
+            var totalNormalReceiverDiamonds = 0L
             val recipientWriteList = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
-            notificationsToDispatch.clear()
-            creatorHistoryToDispatch.clear()
 
             recipientDataList.forEach { (recUid, recDocRef, recSnap) ->
                 val recName = recSnap.getString("name") ?: "Host"
@@ -217,9 +218,12 @@ object GiftTransactionService {
                         )
                     )
                 } else if (!fromBackpack && unitCost > 0) {
-                    // 2. Normal (non-monetized) user: 70% deduction, 30% credited directly to wallet (no percentage shown in message!)
-                    val netDiamonds = (grossDiamonds * 0.30).toLong()
-                    recUpdates["diamonds"] = FieldValue.increment(netDiamonds)
+                    // 2. Normal (non-monetized) user: 15% credited directly to wallet (no percentage shown in message!)
+                    val netDiamonds = (grossDiamonds * 0.15).toLong()
+                    totalNormalReceiverDiamonds += netDiamonds
+                    if (netDiamonds > 0L) {
+                        recUpdates["diamonds"] = FieldValue.increment(netDiamonds)
+                    }
 
                     val notifId = UUID.randomUUID().toString()
                     notificationsToDispatch.add(
@@ -308,9 +312,9 @@ object GiftTransactionService {
                 fromBackpack = fromBackpack,
                 receiverUserIds = distinctRecipients,
                 receiverNames = recipientNames,
-                receiverDiamondPayout = 0L,
+                receiverDiamondPayout = totalNormalReceiverDiamonds,
                 receiverEarningsInr = totalHostCommission,
-                receiverRate = 0.0
+                receiverRate = if (totalNormalReceiverDiamonds > 0L) 0.15 else 0.0
             )
 
             // 5. Post to rooms/{roomId}/gift_events so all room members immediately receive real-time animation

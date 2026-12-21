@@ -22,6 +22,8 @@ import android.provider.Settings
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
 import com.google.firebase.auth.FacebookAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
@@ -93,6 +95,13 @@ class LoginActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         auth = FirebaseAuth.getInstance()
+        try {
+            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                PlayIntegrityAppCheckProviderFactory.getInstance()
+            )
+        } catch (e: Exception) {
+            android.util.Log.w("LoginActivity", "AppCheck init skipped: ${e.message}")
+        }
 
         // Persistent Session / Auto-Login:
         // If user is already authenticated with Firebase Auth, verify Firestore from SERVER
@@ -439,9 +448,25 @@ class LoginActivity : ComponentActivity() {
         val deviceId = try {
             Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: ""
         } catch (e: Exception) { "" }
+        val sanitizedDeviceId = deviceId.replace("/", "_").replace(".", "_").replace(":", "_").trim()
 
-        // Step 1: Check users/{uid} directly from Firestore SERVER
-        db.collection("users").document(uid).get(Source.SERVER)
+        // Step 0: Enforce server-side account & device ban before any profile load or creation
+        checkBanStatus(db, uid, sanitizedDeviceId) { isBanned, reason ->
+            if (isBanned) {
+                setLoading(false)
+                auth.signOut()
+                prefs.edit().clear().apply()
+                AlertDialog.Builder(this)
+                    .setTitle("Account / Device Restricted")
+                    .setMessage("Access denied: $reason")
+                    .setCancelable(false)
+                    .setPositiveButton("OK", null)
+                    .show()
+                return@checkBanStatus
+            }
+
+            // Step 1: Check users/{uid} directly from Firestore SERVER
+            db.collection("users").document(uid).get(Source.SERVER)
             .addOnSuccessListener { doc ->
                 if (doc != null && doc.exists()) {
                     var userObj = parseUserProfileFromDoc(doc)
@@ -495,6 +520,45 @@ class LoginActivity : ComponentActivity() {
                     proceedToProfileSetup()
                 }
             }
+        }
+    }
+
+    private fun checkBanStatus(
+        db: FirebaseFirestore,
+        uid: String,
+        sanitizedDeviceId: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val now = System.currentTimeMillis()
+        db.collection("banned_accounts").document(uid).get(Source.SERVER)
+            .addOnSuccessListener { accDoc ->
+                if (accDoc != null && accDoc.exists()) {
+                    val expiry = accDoc.getLong("expiry") ?: 0L
+                    if (expiry == 0L || now < expiry) {
+                        val reason = accDoc.getString("reason") ?: "Account suspended for policy violation."
+                        onResult(true, reason)
+                        return@addOnSuccessListener
+                    }
+                }
+                if (sanitizedDeviceId.isBlank()) {
+                    onResult(false, "")
+                    return@addOnSuccessListener
+                }
+                db.collection("banned_devices").document(sanitizedDeviceId).get(Source.SERVER)
+                    .addOnSuccessListener { devDoc ->
+                        if (devDoc != null && devDoc.exists()) {
+                            val expiry = devDoc.getLong("expiry") ?: 0L
+                            if (expiry == 0L || now < expiry) {
+                                val reason = devDoc.getString("reason") ?: "This device is restricted due to a prior ban."
+                                onResult(true, reason)
+                                return@addOnSuccessListener
+                            }
+                        }
+                        onResult(false, "")
+                    }
+                    .addOnFailureListener { onResult(false, "") }
+            }
+            .addOnFailureListener { onResult(false, "") }
     }
 
     private fun checkByDeviceIdOrFallback(

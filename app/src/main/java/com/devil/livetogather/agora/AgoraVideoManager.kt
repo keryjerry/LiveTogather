@@ -364,6 +364,17 @@ object AgoraVideoManager {
         Log.d(TAG, "Agora local video off set to: $off")
     }
 
+    fun setRemoteStreamsBlocked(blocked: Boolean) {
+        val engine = rtcEngine ?: return
+        try {
+            engine.muteAllRemoteVideoStreams(blocked)
+            engine.muteAllRemoteAudioStreams(blocked)
+            Log.d(TAG, "Agora remote video/audio streams blocked=$blocked")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error setting remote streams blocked=$blocked: ${e.message}")
+        }
+    }
+
     fun switchCamera() {
         val engine = rtcEngine ?: return
         engine.switchCamera()

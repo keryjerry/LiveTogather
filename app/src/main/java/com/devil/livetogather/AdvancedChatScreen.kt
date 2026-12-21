@@ -2516,8 +2516,10 @@ fun Advanced1v1ChatScreen(
                                                 quantity = selectedQuantity
                                             )
                                         } else {
-                                            val netDiamonds = (totalCost * 0.30).toLong().coerceAtLeast(1L)
-                                            partnerUpdates["diamonds"] = FieldValue.increment(netDiamonds)
+                                            val netDiamonds = (totalCost * 0.15).toLong()
+                                            if (netDiamonds > 0L) {
+                                                partnerUpdates["diamonds"] = FieldValue.increment(netDiamonds)
+                                            }
                                             NotificationItem(
                                                 id = notifId,
                                                 targetUserId = partner.uid,

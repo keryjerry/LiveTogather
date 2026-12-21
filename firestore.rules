@@ -680,8 +680,14 @@ service cloud.firestore {
       // Authenticated users can view profiles
       allow read: if isAuthenticated();
 
-      // Only the user themselves can create their profile doc (or an admin), and non-admins cannot self-promote to admin or official leadership role
-      allow create: if (isOwner(userId) || isAdmin()) && (
+      // Only the user themselves can create their profile doc (or an admin), and non-admins cannot self-promote or bypass device/account bans
+      allow create: if (isOwner(userId) || isAdmin()) &&
+        !exists(/databases/$(database)/documents/banned_accounts/$(userId)) &&
+        (
+          !('deviceId' in request.resource.data) ||
+          request.resource.data.deviceId == '' ||
+          !exists(/databases/$(database)/documents/banned_devices/$(request.resource.data.deviceId.replace('/', '_').replace('.', '_').replace(':', '_')))
+        ) && (
         hasOfficialAdminRights(userId) ||
         (
           (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false) &&
@@ -1282,6 +1288,20 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated();
       allow update, delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Ban / Block Device & Account Enforcement
+    // ===============================================================
+
+    match /banned_devices/{deviceId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /banned_accounts/{uid} {
+      allow read: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin();
     }
 
     // ===============================================================

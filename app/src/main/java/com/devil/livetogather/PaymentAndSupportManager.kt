@@ -1614,6 +1614,30 @@ fun AdminApprovalDashboardModal(
                                         )
                                         val db = FirebaseFirestore.getInstance()
                                         db.collection("users").document(report.reportedUid).update(updates)
+                                        db.collection("banned_accounts").document(report.reportedUid).set(
+                                            mapOf(
+                                                "uid" to report.reportedUid,
+                                                "expiry" to expiry,
+                                                "reason" to report.reason,
+                                                "bannedAt" to System.currentTimeMillis()
+                                            )
+                                        )
+                                        db.collection("users").document(report.reportedUid).get()
+                                            .addOnSuccessListener { userSnap ->
+                                                val devId = userSnap.getString("deviceId")?.trim().orEmpty()
+                                                if (devId.isNotBlank()) {
+                                                    val sanitizedDevId = devId.replace("/", "_").replace(".", "_").replace(":", "_")
+                                                    db.collection("banned_devices").document(sanitizedDevId).set(
+                                                        mapOf(
+                                                            "uid" to report.reportedUid,
+                                                            "deviceId" to devId,
+                                                            "expiry" to expiry,
+                                                            "reason" to report.reason,
+                                                            "bannedAt" to System.currentTimeMillis()
+                                                        )
+                                                    )
+                                                }
+                                            }
                                         db.collection("reports").document(report.reportId).update("status", "RESOLVED_SUSPENDED")
                                         Toast.makeText(context, "User #${if (report.reportedUserId.isNotBlank()) report.reportedUserId else report.reportedUid.take(8)} suspended (${if (hours > 0) "${hours}h" else "Permanent"}).", Toast.LENGTH_SHORT).show()
                                     },
@@ -3183,7 +3207,7 @@ fun VipStatusAndPurchaseDialog(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "All diamonds (including 15,000 welcome bonus) are 100% permanent in your wallet. Only the VIP 1 Frame & Badge expire.",
+                                text = "All diamonds (including 1,000 welcome bonus) are 100% permanent in your wallet. Only the VIP 1 Frame & Badge expire.",
                                 color = Color(0xFFBBDEFB),
                                 fontSize = 10.5.sp,
                                 lineHeight = 14.sp

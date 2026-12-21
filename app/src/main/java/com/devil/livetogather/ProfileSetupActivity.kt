@@ -864,7 +864,7 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
 
                         // 3. Immediately dismiss loading, show welcome Toast, and proceed to MainActivity
                         if (profile.hasClaimedWelcomeBonus) {
-                            Toast.makeText(context, "🎉 Welcome Gift Unlocked: 15,000 Diamonds + VIP 1 Frame!", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "🎉 Welcome Gift Unlocked: 1,000 Diamonds + VIP 1 Frame!", Toast.LENGTH_LONG).show()
                         } else {
                             Toast.makeText(context, "Welcome to LiveTogether, ${profile.name}! 🎉", Toast.LENGTH_SHORT).show()
                         }

@@ -273,6 +273,9 @@ fun VideoHangoutRoomDialog(
     val seenLevelUpCommentIds = remember(room.id) { mutableSetOf<String>() }
     val pendingRevealLevelUpIds = remember(room.id) { mutableStateListOf<String>() }
     var showGuestLimitExpiredDialog by remember { mutableStateOf(false) }
+    var showRingLevelGatePopup by remember { mutableStateOf(false) }
+    var isVideoGateBlocked by remember(room.id) { mutableStateOf(false) }
+    var videoFreeWatchSeconds by remember(room.id) { mutableStateOf(0L) }
 
     // Comments State
     val liveComments = remember { mutableStateListOf<LiveRoomComment>() }
@@ -615,15 +618,20 @@ fun VideoHangoutRoomDialog(
                             }
                         }
                     }
-                    liveComments.clear()
-                    liveComments.addAll(list)
-                    val visibleCount = list.count { c ->
-                        val k = c.id.ifBlank { "${c.userId}_${c.timestamp}" }
-                        k !in pendingRevealLevelUpIds
-                    }
-                    if (visibleCount > 0) {
-                        coroutineScope.launch {
-                            commentsListState.animateScrollToItem(visibleCount - 1)
+                    val previousSize = liveComments.size
+                    val previousLastId = liveComments.lastOrNull()?.id
+                    val newLastId = list.lastOrNull()?.id
+                    if (list.size != previousSize || newLastId != previousLastId) {
+                        liveComments.clear()
+                        liveComments.addAll(list)
+                        val visibleCount = list.count { c ->
+                            val k = c.id.ifBlank { "${c.userId}_${c.timestamp}" }
+                            k !in pendingRevealLevelUpIds
+                        }
+                        if (visibleCount > 0 && list.size >= previousSize) {
+                            coroutineScope.launch {
+                                commentsListState.animateScrollToItem(visibleCount - 1)
+                            }
                         }
                     }
                 }
@@ -723,7 +731,7 @@ fun VideoHangoutRoomDialog(
         onDispose { userReg.remove() }
     }
 
-    // Live Room Time Tracking, Per-Room 5-Minute Level-Up Engine & Free 1-Hour Guest Limit
+    // Live Room Time Tracking, Per-Room 5-Minute Level-Up Engine & Video 2-Minute Free Gate
     LaunchedEffect(currentUser.uid, room.id, userHasRecharged, userRechargeCount, userDiamonds, currentUser.diamonds) {
         val isFirstTimeFreeGuest = !userHasRecharged && !currentUser.hasRecharged
             && userRechargeCount == 0 && currentUser.rechargeCount == 0
@@ -732,10 +740,17 @@ fun VideoHangoutRoomDialog(
             && !currentUser.isFounder() && !currentUser.isCeo() && !currentUser.isStaffMember()
             && room.hostId != currentUser.uid && room.hostUid != currentUser.uid
 
+        if (!isFirstTimeFreeGuest && isVideoGateBlocked) {
+            isVideoGateBlocked = false
+            showGuestLimitExpiredDialog = false
+            AgoraVideoManager.setRemoteStreamsBlocked(false)
+        }
+
         while (true) {
             delay(10000L) // every 10 seconds
             val newTime = userTotalRoomTimeSeconds + 10L
             val newRoomStay = currentRoomStaySeconds + 10L
+            videoFreeWatchSeconds += 10L
             userTotalRoomTimeSeconds = newTime
             currentRoomStaySeconds = newRoomStay
 
@@ -756,9 +771,11 @@ fun VideoHangoutRoomDialog(
                 )
             }
 
-            // STRICTLY apply 1-hour limit ONLY to first-time free guests with 0 coins, 0 recharge, no VIP
-            if (isFirstTimeFreeGuest && newTime >= 3600L) {
+            // STRICTLY apply 2-minute (120s) limit ONLY to video stream viewers without recharge/balance
+            if (isFirstTimeFreeGuest && videoFreeWatchSeconds >= 120L) {
+                isVideoGateBlocked = true
                 showGuestLimitExpiredDialog = true
+                AgoraVideoManager.setRemoteStreamsBlocked(true)
                 break
             }
         }
@@ -859,15 +876,19 @@ fun VideoHangoutRoomDialog(
     // Helper functions for sending comments & PK controls
     fun sendComment(message: String) {
         if (message.isBlank()) return
-        val isFirstTimeFreeGuest = !userHasRecharged && !currentUser.hasRecharged
+        val isInsufficientBalanceViewer = !userHasRecharged && !currentUser.hasRecharged
             && userRechargeCount == 0 && currentUser.rechargeCount == 0
             && userDiamonds <= 0L && currentUser.diamonds <= 0L
             && currentUser.getVipLevel() == 0 && !currentUser.isVipOrPlatinum()
             && !currentUser.isFounder() && !currentUser.isCeo() && !currentUser.isStaffMember()
             && room.hostId != currentUser.uid && room.hostUid != currentUser.uid
-        if (isFirstTimeFreeGuest && userTotalRoomTimeSeconds >= 3600L) {
-            Toast.makeText(context, "🚫 1-hour free room access expired. Recharge ₹59 to chat.", Toast.LENGTH_LONG).show()
-            showGuestLimitExpiredDialog = true
+        if (isInsufficientBalanceViewer) {
+            Toast.makeText(context, "💎 Insufficient balance! Recharge ₹59 or add diamonds to chat in live video.", Toast.LENGTH_LONG).show()
+            if (videoFreeWatchSeconds >= 120L) {
+                showGuestLimitExpiredDialog = true
+            } else {
+                showGiftStoreDialog = true
+            }
             return
         }
         val cleanMsg = message.trim()
@@ -1989,7 +2010,20 @@ fun VideoHangoutRoomDialog(
                     // 1. Comment Button with "Comment" label
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable { showCommentInputDialog = true }
+                        modifier = Modifier.clickable {
+                            val isInsufficientBalanceViewer = !userHasRecharged && !currentUser.hasRecharged
+                                && userRechargeCount == 0 && currentUser.rechargeCount == 0
+                                && userDiamonds <= 0L && currentUser.diamonds <= 0L
+                                && currentUser.getVipLevel() == 0 && !currentUser.isVipOrPlatinum()
+                                && !currentUser.isFounder() && !currentUser.isCeo() && !currentUser.isStaffMember()
+                                && room.hostId != currentUser.uid && room.hostUid != currentUser.uid
+                            if (isInsufficientBalanceViewer) {
+                                Toast.makeText(context, "💎 Insufficient balance! Recharge to unlock video chat.", Toast.LENGTH_LONG).show()
+                                showGiftStoreDialog = true
+                            } else {
+                                showCommentInputDialog = true
+                            }
+                        }
                     ) {
                         Box(
                             modifier = Modifier
@@ -2681,15 +2715,48 @@ fun VideoHangoutRoomDialog(
                 )
             }
 
+            if (showRingLevelGatePopup) {
+                AlertDialog(
+                    onDismissRequest = { showRingLevelGatePopup = false },
+                    containerColor = BrandCard,
+                    title = {
+                        Text(
+                            "💍 Intimacy Ring Locked (Lv. 30 Required)",
+                            color = BrandGold,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            "Sending an Intimacy / Proposal Ring requires Wealth Level 30 or higher.\n\nYour current level: Lv. ${currentUser.getEffectiveWealthLevel()}\nRequired level: Lv. 30",
+                            color = Color.White,
+                            fontSize = 13.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { showRingLevelGatePopup = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandCoral)
+                        ) {
+                            Text("Got It", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+
             if (showGuestLimitExpiredDialog) {
                 RoomRechargePaywallModal(
+                    title = "2-Minute Free Video Preview Ended",
+                    description = "You have used your 2-minute free video stream preview. Recharge ₹59 or maintain a diamond balance to continue watching and chatting.",
                     onDismiss = {
                         showGuestLimitExpiredDialog = false
+                        AgoraVideoManager.setRemoteStreamsBlocked(false)
                         onDismiss()
                     },
                     onRecharge = {
                         showGuestLimitExpiredDialog = false
-                        onDismiss()
+                        showGiftStoreDialog = true
                     }
                 )
             }
@@ -2878,6 +2945,11 @@ fun VideoHangoutRoomDialog(
                         activeUserFrame = target
                     },
                     onSendGift = { giftItem, selectedRecipientUid, selectedRecipientName ->
+                        val isRingGift = giftItem.id.contains("ring", true) || giftItem.id.contains("proposal", true)
+                        if (isRingGift && currentUser.getEffectiveWealthLevel() < 30 && !currentUser.isFounder()) {
+                            showRingLevelGatePopup = true
+                            return@GiftStoreDialog
+                        }
                         val recipientUid = selectedRecipientUid.ifBlank { room.hostUid.ifBlank { room.hostId } }
                         if (recipientUid.isBlank() || recipientUid == currentUser.uid) {
                             Toast.makeText(context, "Select a valid gift recipient.", Toast.LENGTH_SHORT).show()
@@ -2962,15 +3034,6 @@ fun VideoHangoutRoomDialog(
                                             Log.e("VideoHangoutRoom", "Failed to update PK gift supporter.", error)
                                         }
                                 }
-                                val comment = LiveRoomComment(
-                                    id = UUID.randomUUID().toString(), roomId = room.id, userId = currentUser.uid,
-                                    userName = currentUser.name, userPhoto = currentUser.photo, tier = "VIP",
-                                    message = "sent ${giftItem.name} (${giftItem.cost} diamonds)",
-                                    timestamp = System.currentTimeMillis()
-                                )
-                                db.collection("rooms").document(room.id).collection("live_comments")
-                                    .document(comment.id).set(comment)
-                                    .addOnFailureListener { error -> Log.e("VideoHangoutRoom", "Failed to publish gift comment.", error) }
                                 Toast.makeText(context, "Sent ${giftItem.name}.", Toast.LENGTH_SHORT).show()
                             }.addOnFailureListener { error ->
                                 if (activeGiftEvent?.id == localGiftEventId) {

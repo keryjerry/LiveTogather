@@ -12844,6 +12844,15 @@ fun AudioHangoutRoomDialog(
                     )
                 },
                 onSendGift = { giftItem, selectedRecipientUid, selectedRecipientName ->
+                    val isRingGift = giftItem.id.contains("ring", true) || giftItem.id.contains("proposal", true)
+                    if (isRingGift && currentUser.getEffectiveWealthLevel() < 30 && !currentUser.isFounder()) {
+                        Toast.makeText(
+                            context,
+                            "💍 Intimacy Ring Locked: Wealth Level 30+ required (Your Level: Lv. ${currentUser.getEffectiveWealthLevel()}).",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@GiftStoreDialog
+                    }
                     val recipientUid = selectedRecipientUid.ifBlank { targetHostId.ifBlank { room.hostUid.ifBlank { room.hostId } } }
                     val isIntimacyGift = giftItem.id.contains("ring", true) || giftItem.id.contains("intimacy", true) ||
                         giftItem.id.contains("bestie", true) || giftItem.id.contains("couple", true) ||
@@ -17388,36 +17397,37 @@ fun FullScreenGiftAnimationOverlay(
         VIDEO_GIFT_CATALOG.any { it.id == giftEvent.giftId }
     val activeDuration = 3800L
 
-    val infiniteTransition = rememberInfiniteTransition(label = "gift_anim")
+    val needsLegacyAnim = !isVideo && giftEvent.animationType in listOf("car", "rocket", "dragon", "roses", "lion")
+    val infiniteTransition = if (needsLegacyAnim) rememberInfiniteTransition(label = "gift_anim") else null
 
-    // Dynamic travel animation values
-    val carOffset by infiniteTransition.animateFloat(
+    // Dynamic travel animation values (allocated only for legacy procedural effects)
+    val carOffset = infiniteTransition?.animateFloat(
         initialValue = -350f,
         targetValue = 350f,
         animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
         label = "car_offset"
-    )
+    )?.value ?: 0f
 
-    val rocketOffsetY by infiniteTransition.animateFloat(
+    val rocketOffsetY = infiniteTransition?.animateFloat(
         initialValue = 300f,
         targetValue = -350f,
         animationSpec = infiniteRepeatable(tween(2500, easing = FastOutSlowInEasing), RepeatMode.Restart),
         label = "rocket_offset"
-    )
+    )?.value ?: 0f
 
-    val pulseScale by infiniteTransition.animateFloat(
+    val pulseScale = infiniteTransition?.animateFloat(
         initialValue = 0.85f,
         targetValue = 1.25f,
         animationSpec = infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "dragon_pulse"
-    )
+    )?.value ?: 1f
 
-    val rotateAngle by infiniteTransition.animateFloat(
+    val rotateAngle = infiniteTransition?.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart),
         label = "rotate_ring"
-    )
+    )?.value ?: 0f
 
     var overlayAlpha by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(giftEvent.id) {

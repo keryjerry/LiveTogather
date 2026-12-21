@@ -8,7 +8,7 @@ const logger = require("firebase-functions/logger");
 initializeApp();
 
 const db = getFirestore();
-const NORMAL_RECEIVER_SHARE = 0.30;
+const NORMAL_RECEIVER_SHARE = 0.15;
 const MAX_QUANTITY = 100;
 const GIFTS = {
   gift_single_rose: ["Single Red Rose", "🌹", 1, "micro_gift"],

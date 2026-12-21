@@ -81,6 +81,7 @@ dependencies {
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-messaging-ktx")
     implementation("com.google.firebase:firebase-functions-ktx")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
 
     // Agora Full SDK (Voice + Video Streaming) - 16 KB page size compatible
     implementation("io.agora.rtc:full-sdk:4.5.2")

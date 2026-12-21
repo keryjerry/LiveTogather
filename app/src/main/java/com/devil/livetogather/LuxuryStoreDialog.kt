@@ -68,6 +68,7 @@ fun LuxuryStoreDialog(
     var isPurchasing by remember { mutableStateOf(false) }
     var previewVideoItem by remember { mutableStateOf<StoreItem?>(null) }
     var itemToSendIntimacyProposal by remember { mutableStateOf<StoreItem?>(null) }
+    var showRingLevelGatePopup by remember { mutableStateOf(false) }
 
     // When category changes, auto-select its first sub-category
     LaunchedEffect(selectedCategory) {
@@ -432,7 +433,11 @@ fun LuxuryStoreDialog(
                             isPurchasing = isPurchasing,
                             onPreviewVideo = { previewVideoItem = it },
                             onSendIntimacyItem = { item ->
-                                if (onSendIntimacyItem != null) {
+                                val isRingItem = item.category == "ring" || item.category == "proposal_ring" ||
+                                    item.id.contains("ring", ignoreCase = true) || item.id.contains("proposal", ignoreCase = true)
+                                if (isRingItem && currentUser.getEffectiveWealthLevel() < 30 && !currentUser.isFounder()) {
+                                    showRingLevelGatePopup = true
+                                } else if (onSendIntimacyItem != null) {
                                     onSendIntimacyItem.invoke(item)
                                 } else {
                                     itemToSendIntimacyProposal = item
@@ -711,6 +716,38 @@ fun LuxuryStoreDialog(
             onProposalSent = { recipientName, updatedBal ->
                 itemToSendIntimacyProposal = null
                 onProfileUpdated(currentUser.copy(diamonds = updatedBal))
+            }
+        )
+    }
+
+    if (showRingLevelGatePopup) {
+        val currentLv = currentUser.getEffectiveWealthLevel()
+        AlertDialog(
+            onDismissRequest = { showRingLevelGatePopup = false },
+            containerColor = Color(0xFF161224),
+            title = {
+                Text(
+                    "💍 Intimacy Ring Locked (Lv. 30 Required)",
+                    color = Color(0xFFFFD700),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Text(
+                    "Sending an Intimacy / Proposal Ring requires Wealth Level 30 or higher.\n\nYour current level: Lv. $currentLv\nRequired level: Lv. 30\n\nSend gifts and stay active in rooms to reach Level 30 and unlock Intimacy Rings!",
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showRingLevelGatePopup = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE040FB))
+                ) {
+                    Text("Got It", color = Color.White, fontWeight = FontWeight.Bold)
+                }
             }
         )
     }
@@ -1693,6 +1730,14 @@ fun IntimacyRecipientSelectorDialog(
                                     Button(
                                         onClick = {
                                             if (isSending) return@Button
+                                            if (currentUser.getEffectiveWealthLevel() < 30 && !currentUser.isFounder()) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "💍 Intimacy Ring requires Wealth Level 30+ (Your Level: ${currentUser.getEffectiveWealthLevel()}).",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                return@Button
+                                            }
                                             if (currentUser.bestFriends.contains(friend.uid)) {
                                                 Toast.makeText(context, "You are already soulmates with this person", Toast.LENGTH_LONG).show()
                                                 onDismiss()

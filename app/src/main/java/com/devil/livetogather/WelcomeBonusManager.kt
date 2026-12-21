@@ -51,7 +51,7 @@ import java.util.UUID
  */
 object WelcomeBonusManager {
 
-    const val WELCOME_BONUS_DIAMONDS = 15_000L // 15,000 Diamonds
+    const val WELCOME_BONUS_DIAMONDS = 1_000L // 1,000 Diamonds
     const val VIP_TRIAL_DURATION_MS = 3L * 24 * 60 * 60 * 1000L // Strictly 3 Days (72 Hours)
     const val VIP1_FRAME_ID = "vip_suite_frame_1"
     const val PREF_SHOW_WELCOME_DIALOG = "show_welcome_bonus_dialog"
@@ -155,58 +155,63 @@ object WelcomeBonusManager {
         }
 
         var isEligible = true
+        val now = System.currentTimeMillis()
         try {
-            // 1. Verify Device ID record
-            val deviceDoc = db.collection("claimed_devices").document(sanitizedDeviceId).get().await()
-            if (deviceDoc != null && deviceDoc.exists()) {
-                val claimedBy = deviceDoc.getString("claimedByUid") ?: ""
-                // If it was already claimed by someone else, deny bonus
-                if (claimedBy.isNotBlank() && claimedBy != uid) {
-                    isEligible = false
-                }
-            }
+            val userRef = db.collection("users").document(uid)
+            val deviceRef = db.collection("claimed_devices").document(sanitizedDeviceId)
+            val ipRef = if (sanitizedIp != "127_0_0_1") db.collection("claimed_ips").document(sanitizedIp) else null
 
-            // 2. Verify IP record if device was not previously recorded
-            if (isEligible && sanitizedIp != "127_0_0_1") {
-                val ipDoc = db.collection("claimed_ips").document(sanitizedIp).get().await()
-                if (ipDoc != null && ipDoc.exists()) {
-                    val claimedBy = ipDoc.getString("claimedByUid") ?: ""
+            isEligible = db.runTransaction { transaction ->
+                val userSnap = transaction.get(userRef)
+                if (userSnap.exists() && userSnap.getBoolean("hasClaimedWelcomeBonus") == true) {
+                    return@runTransaction false
+                }
+
+                val deviceDoc = transaction.get(deviceRef)
+                if (deviceDoc.exists()) {
+                    val claimedBy = deviceDoc.getString("claimedByUid") ?: ""
                     if (claimedBy.isNotBlank() && claimedBy != uid) {
-                        isEligible = false
+                        return@runTransaction false
+                    }
+                    if (claimedBy == uid) {
+                        return@runTransaction false
                     }
                 }
-            }
+
+                if (ipRef != null) {
+                    val ipDoc = transaction.get(ipRef)
+                    if (ipDoc.exists()) {
+                        val claimedBy = ipDoc.getString("claimedByUid") ?: ""
+                        if (claimedBy.isNotBlank() && claimedBy != uid) {
+                            return@runTransaction false
+                        }
+                    }
+                }
+
+                val claimData = hashMapOf(
+                    "claimedByUid" to uid,
+                    "deviceId" to deviceId,
+                    "ipAddress" to ipAddress,
+                    "claimedAt" to now,
+                    "diamonds" to WELCOME_BONUS_DIAMONDS,
+                    "vipLevel" to 1,
+                    "trialDays" to 3
+                )
+                transaction.set(deviceRef, claimData, SetOptions.merge())
+                if (ipRef != null) {
+                    transaction.set(ipRef, claimData, SetOptions.merge())
+                }
+                true
+            }.await()
         } catch (e: Exception) {
-            android.util.Log.e("WelcomeBonusManager", "Verification lookup error: ${e.message}")
-            // In case of offline or failure, allow deviceId check via local prefs fallback
+            android.util.Log.e("WelcomeBonusManager", "Verification transaction error: ${e.message}")
             val localPrefs = context.getSharedPreferences("livetogather_claimed_devices", Context.MODE_PRIVATE)
             if (localPrefs.getBoolean("claimed_$sanitizedDeviceId", false)) {
                 isEligible = false
             }
         }
 
-        val now = System.currentTimeMillis()
         val updatedProfile = if (isEligible) {
-            // Prepare Claimed Record
-            val claimData = hashMapOf(
-                "claimedByUid" to uid,
-                "deviceId" to deviceId,
-                "ipAddress" to ipAddress,
-                "claimedAt" to now,
-                "diamonds" to WELCOME_BONUS_DIAMONDS,
-                "vipLevel" to 1,
-                "trialDays" to 3
-            )
-
-            try {
-                // Record claim in Firestore
-                db.collection("claimed_devices").document(sanitizedDeviceId).set(claimData, SetOptions.merge())
-                if (sanitizedIp != "127_0_0_1") {
-                    db.collection("claimed_ips").document(sanitizedIp).set(claimData, SetOptions.merge())
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("WelcomeBonusManager", "Failed to write claim: ${e.message}")
-            }
 
             // Record locally
             context.getSharedPreferences("livetogather_claimed_devices", Context.MODE_PRIVATE)
@@ -304,10 +309,10 @@ object WelcomeBonusManager {
             val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
                 .setSmallIcon(R.drawable.app_logo)
                 .setContentTitle("🎉 First-Time Welcome Gift Unlocked! 🎁")
-                .setContentText("15,000 Diamonds + VIP 1 Archangel Frame & Badge (3 Days Free) are now in your wallet!")
+                .setContentText("1,000 Diamonds + VIP 1 Archangel Frame & Badge (3 Days Free) are now in your wallet!")
                 .setStyle(
                     NotificationCompat.BigTextStyle()
-                        .bigText("Congratulations on signing up for the first time!\n\n💎 15,000 Diamonds added to your wallet (Permanent)\n👑 VIP 1 Noble Archangel Frame & Badge unlocked (3 Days)\n\nEnjoy LiveTogether to the fullest!")
+                        .bigText("Congratulations on signing up for the first time!\n\n💎 1,000 Diamonds added to your wallet (Permanent)\n👑 VIP 1 Noble Archangel Frame & Badge unlocked (3 Days)\n\nEnjoy LiveTogether to the fullest!")
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
@@ -399,13 +404,13 @@ fun WelcomeBonusCelebrationDialog(
                         Text(text = "💎", fontSize = 26.sp)
                         Column {
                             Text(
-                                text = "15,000 Diamonds",
+                                text = "1,000 Diamonds",
                                 color = brandCyan,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "15,000 डायमंड आपके वॉलेट में क्रेडिट हो गए हैं",
+                                text = "1,000 डायमंड आपके वॉलेट में क्रेडिट हो गए हैं",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )

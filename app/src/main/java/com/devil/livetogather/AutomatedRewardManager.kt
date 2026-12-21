@@ -323,6 +323,8 @@ fun LevelUpCelebrationDialog(
 
 @Composable
 fun RoomRechargePaywallModal(
+    title: String = "Free 1-Hour Guest Access Expired!",
+    description: String = "You have completed your 1-hour free access to hangout rooms. To continue chatting, listening, and joining rooms, please recharge the minimum unlock package.",
     onDismiss: () -> Unit,
     onRecharge: () -> Unit
 ) {
@@ -352,7 +354,7 @@ fun RoomRechargePaywallModal(
                 }
 
                 Text(
-                    text = "Free 1-Hour Guest Access Expired!",
+                    text = title,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                     color = Color.White,
@@ -360,7 +362,7 @@ fun RoomRechargePaywallModal(
                 )
 
                 Text(
-                    text = "You have completed your 1-hour free access to hangout rooms. To continue chatting, listening, and joining rooms, please recharge the minimum unlock package.",
+                    text = description,
                     fontSize = 13.sp,
                     color = Color(0xFFCFCCE3),
                     textAlign = TextAlign.Center,
