@@ -276,6 +276,7 @@ fun formatCompactDiamonds(value: Long): String {
 class MainActivity : ComponentActivity() {
     private var initialDeepLinkRoomId: String? = null
     private var initialDeepLinkChatUserId: String? = null
+    private var wasInBackground: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -337,6 +338,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         currentActivity = this
+        if (wasInBackground) {
+            wasInBackground = false
+            if (PromoShareBannerManager.suppressNextResumeTrigger) {
+                PromoShareBannerManager.suppressNextResumeTrigger = false
+            } else {
+                reEntryBannerTrigger.value += 1
+            }
+        }
         val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
         if (!uid.isNullOrBlank()) {
             com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(uid).update(
@@ -359,6 +368,11 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        wasInBackground = true
     }
 
     override fun onDestroy() {
@@ -424,6 +438,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         var currentActivity: Activity? = null
+        val reEntryBannerTrigger = mutableStateOf(1)
         val pendingDeepLinkRoomId = mutableStateOf<String?>(null)
         val pendingDeepLinkChatUserId = mutableStateOf<String?>(null)
         val pendingDeepLinkOpenInbox = mutableStateOf(false)
@@ -3766,6 +3781,35 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                 onClaim = {
                     prefs.edit().putBoolean(WelcomeBonusManager.PREF_SHOW_WELCOME_DIALOG, false).apply()
                     showWelcomeBonusDialog = false
+                }
+            )
+        }
+
+        // 10B. Home Screen Re-Entry Promotional Share Banner (5s Auto-Dismiss + Cross Button) & 24h Official Inbox Delivery
+        var showReEntryPromoBanner by remember { mutableStateOf(false) }
+        var lastHandledBannerTrigger by remember { mutableIntStateOf(0) }
+        val bannerTriggerVal = MainActivity.reEntryBannerTrigger.value
+        LaunchedEffect(currentUserId, bannerTriggerVal) {
+            if (currentUserId.isNotBlank()) {
+                PromoShareBannerManager.ensureDailyOfficialPromoNotification(
+                    context = context,
+                    currentUserId = currentUserId,
+                    db = db
+                )
+            }
+            if (bannerTriggerVal > lastHandledBannerTrigger &&
+                !showWelcomeBonusDialog &&
+                (activeAudioRoom == null || isAudioRoomMinimized)
+            ) {
+                lastHandledBannerTrigger = bannerTriggerVal
+                showReEntryPromoBanner = true
+            }
+        }
+        if (showReEntryPromoBanner && !showWelcomeBonusDialog && (activeAudioRoom == null || isAudioRoomMinimized)) {
+            ReEntryPromoBannerDialog(
+                onDismiss = { showReEntryPromoBanner = false },
+                onShareClick = {
+                    PromoShareBannerManager.sharePromoBannerWithLink(context)
                 }
             )
         }

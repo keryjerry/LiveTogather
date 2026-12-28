@@ -249,6 +249,7 @@ fun ModernInboxScreen(
             "reward_assistant",
             "recharge_official",
             "recharge_assistant",
+            "promo_share_banner",
             "system"
         )
     }
@@ -1622,6 +1623,7 @@ private fun OfficialAssistantInboxDialog(
                 ) {
                     items(filtered, key = { it.id.ifBlank { it.timestamp.toString() } }) { msg ->
                         val lowerType = msg.type.lowercase()
+                        val isPromoBannerMsg = lowerType == PromoShareBannerManager.PROMO_NOTIF_TYPE
                         val isRechargeMsg = lowerType == "recharge_official" || lowerType == "recharge_assistant"
                         val isGiftMsg = lowerType == "gift_reward" || lowerType == "creator_earning" || lowerType == "gift_received" || msg.giftId.isNotBlank()
                         val isRewardMsg = lowerType == "reward_assistant" || lowerType == "assistant_reward" || lowerType == "level_up"
@@ -1635,6 +1637,7 @@ private fun OfficialAssistantInboxDialog(
                         }
                         val previewRes = if (giftThumbRes != 0) giftThumbRes else rewardThumbRes
                         val senderBadgeLabel = when {
+                            isPromoBannerMsg -> "LiveTogather Official"
                             lowerType == "recharge_official" -> "LiveTogather"
                             lowerType == "recharge_assistant" -> "Recharge Assistant"
                             lowerType == "reward_assistant" || lowerType == "assistant_reward" -> "Reward Assistant"
@@ -1732,6 +1735,15 @@ private fun OfficialAssistantInboxDialog(
                                             lineHeight = 17.sp
                                         )
                                     }
+                                }
+
+                                // Official 24-Hour Promotional Share Banner Card + One-Tap Play Store Share
+                                if (isPromoBannerMsg) {
+                                    OfficialInboxPromoBannerCard(
+                                        onShareClick = {
+                                            PromoShareBannerManager.sharePromoBannerWithLink(context)
+                                        }
+                                    )
                                 }
 
                                 // View Receipt / Breakdown Action Row (Recharge, Gift, Reward)
