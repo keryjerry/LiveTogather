@@ -306,6 +306,7 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("OPEN_INBOX", false) == true) {
             pendingDeepLinkOpenInbox.value = true
         }
+        extractInboxDeepLink(intent)
         extractAcceptedCall(intent)?.let { pendingAcceptedPrivateCall.value = it }
         setContent {
             LiveTogatherApp(
@@ -329,6 +330,7 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("OPEN_INBOX", false)) {
             pendingDeepLinkOpenInbox.value = true
         }
+        extractInboxDeepLink(intent)
         extractAcceptedCall(intent)?.let { pendingAcceptedPrivateCall.value = it }
     }
 
@@ -399,11 +401,35 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun extractInboxDeepLink(intent: Intent?) {
+        if (intent == null) return
+        val msgId = intent.getStringExtra("INBOX_MSG_ID")
+        val viewTab = intent.getStringExtra("INBOX_VIEW_TAB")
+        val route = intent.getStringExtra("DEEP_LINK_ROUTE")
+        if (!msgId.isNullOrBlank()) {
+            pendingDeepLinkInboxMsgId.value = msgId
+            pendingDeepLinkOpenInbox.value = true
+        }
+        if (!viewTab.isNullOrBlank()) {
+            pendingDeepLinkInboxTab.value = viewTab
+            pendingDeepLinkOpenInbox.value = true
+        }
+        if (!route.isNullOrBlank()) {
+            pendingDeepLinkRoute.value = route
+            if (route.startsWith("inbox")) {
+                pendingDeepLinkOpenInbox.value = true
+            }
+        }
+    }
+
     companion object {
         var currentActivity: Activity? = null
         val pendingDeepLinkRoomId = mutableStateOf<String?>(null)
         val pendingDeepLinkChatUserId = mutableStateOf<String?>(null)
         val pendingDeepLinkOpenInbox = mutableStateOf(false)
+        val pendingDeepLinkInboxTab = mutableStateOf<String?>(null)
+        val pendingDeepLinkInboxMsgId = mutableStateOf<String?>(null)
+        val pendingDeepLinkRoute = mutableStateOf<String?>(null)
         val pendingAcceptedPrivateCall = mutableStateOf<PrivateCallSession?>(null)
     }
 }
@@ -1273,8 +1299,17 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             }
         }
 
-        // 3. Notifications Listener (Real-Time Bell & Status Bar — excludes Gift Rewards, Assistant Rewards & Level Up which live exclusively in Inbox)
-        val inboxOnlyTypes = setOf("gift_reward", "creator_earning", "gift_received", "level_up", "assistant_reward")
+        // 3. Notifications Listener (Real-Time Bell & Status Bar — excludes Gift Rewards, Assistant Rewards, Recharge Receipts & Level Up which live exclusively in Inbox)
+        val inboxOnlyTypes = setOf(
+            "gift_reward",
+            "creator_earning",
+            "gift_received",
+            "level_up",
+            "assistant_reward",
+            "reward_assistant",
+            "recharge_official",
+            "recharge_assistant"
+        )
         val isUserAdminOrFounderListener = currentUser.isAdmin || currentUser.isFounder() || currentUser.isOfficialAdmin(auth.currentUser?.email)
         val notifTargets = if (isUserAdminOrFounderListener) listOf(currentUserId, "admin", "founder") else listOf(currentUserId)
         db.collection("notifications")
@@ -1335,7 +1370,8 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                         chatPartnerUid = if (!isInboxSystem && notif.senderId.isNotBlank() && notif.senderId != "system_livetogather") notif.senderId else null,
                                         isLiveAlert = notif.type.contains("LIVE", ignoreCase = true) || notif.type.contains("host_live", ignoreCase = true),
                                         giftId = notif.giftId.ifBlank { null },
-                                        openInbox = isInboxSystem
+                                        openInbox = isInboxSystem,
+                                        msgId = notif.id.ifBlank { null }
                                     )
                                 }
                             }
@@ -1348,22 +1384,44 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             }
 
         // 3B. User Personal Notifications Listener (users/{currentUserId}/notifications)
-        // Gift rewards & Level-Up messages route straight to Official Inbox threads + clickable OS status bar alert!
+        // Indexed & paginated (top 50 newest) so gifting & recharge stay instant; deduplicated by msgId with FCM!
         db.collection("users").document(currentUserId)
             .collection("notifications")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(50)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 for (dc in snapshot.documentChanges) {
                     if (dc.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
-                        val uNotif = dc.document.toObject(NotificationItem::class.java)
-                        val isInboxSystem = uNotif.type.lowercase() in inboxOnlyTypes
+                        val uNotif = dc.document.toObject(NotificationItem::class.java).let { item ->
+                            if (item.id.isBlank()) item.copy(id = dc.document.id) else item
+                        }
+                        val lowerType = uNotif.type.lowercase()
+                        val isInboxSystem = lowerType in inboxOnlyTypes
                         if (isInboxSystem && !uNotif.isRead && (System.currentTimeMillis() - uNotif.timestamp) < 120_000L) {
+                            val isRecharge = lowerType == "recharge_official" || lowerType == "recharge_assistant"
+                            val isGift = lowerType == "gift_reward" || lowerType == "creator_earning" || lowerType == "gift_received"
+                            val isReward = lowerType == "reward_assistant" || lowerType == "assistant_reward" || lowerType == "level_up"
+                            val resolvedTab = uNotif.viewTab.ifBlank {
+                                when {
+                                    isRecharge -> "recharge"
+                                    isGift -> "gifts"
+                                    isReward -> "rewards"
+                                    else -> "all"
+                                }
+                            }
+                            val resolvedRoute = uNotif.deepLinkRoute.ifBlank { "inbox/$resolvedTab" }
                             AppNotificationHelper.showSystemNotification(
                                 context = context,
                                 title = uNotif.title.ifBlank { "LiveTogather System" },
                                 message = uNotif.message,
                                 giftId = uNotif.giftId.ifBlank { null },
-                                openInbox = true
+                                openInbox = true,
+                                msgId = uNotif.id.ifBlank { null },
+                                viewTab = resolvedTab,
+                                deepLinkRoute = resolvedRoute,
+                                isRechargeAlert = isRecharge,
+                                isRewardAlert = isReward || isGift
                             )
                         }
                     }
@@ -1737,6 +1795,63 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
+                                }
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        Brush.horizontalGradient(listOf(BrandCoral, Color(0xFFEC4899), Color(0xFFF59E0B)))
+                                    ),
+                                    modifier = Modifier.clickable {
+                                        val guideUrl = "https://www.instagram.com/reel/DhNS4-ShVHW/?lqvp=MTB6YTBmZmRwdzlyOQ=="
+                                        try {
+                                            val igIntent = Intent(Intent.ACTION_VIEW, Uri.parse(guideUrl)).apply {
+                                                setPackage("com.instagram.android")
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(igIntent)
+                                        } catch (_: Exception) {
+                                            try {
+                                                val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(guideUrl)).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(webIntent)
+                                            } catch (_: Exception) {
+                                                Toast.makeText(context, "Unable to open User Guide Video.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.OndemandVideo,
+                                            contentDescription = "User Guide Video",
+                                            tint = Color(0xFFF472B6),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "User Guide Video",
+                                                color = Color.White,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 12.sp
+                                            )
+                                            Text(
+                                                text = "Click to Open ▶",
+                                                color = Color(0xFF38BDF8),
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                lineHeight = 10.sp
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3069,8 +3184,7 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     val isVideoRoomCreation = categoryId == "video_stream"
                     val existingHostRoom = roomsList.firstOrNull { r ->
                         val rHost = r.hostUid.ifBlank { r.hostId }
-                        val isVideoR = r.category == "video_stream"
-                        rHost == currentUserId && !r.statusMessage.equals("DELETED", ignoreCase = true) && (isVideoR == isVideoRoomCreation)
+                        rHost == currentUserId && !r.statusMessage.equals("DELETED", ignoreCase = true)
                     }
                     if (existingHostRoom != null) {
                         Toast.makeText(context, "You can only create 1 room per account! Opening your existing room.", Toast.LENGTH_LONG).show()
@@ -12403,7 +12517,11 @@ fun PostMomentDialog(
                         withContext(Dispatchers.Main) {
                             uploadStatusText = "Uploading ${index + 1}/${batch.size}..."
                         }
-                        val uploadedUrl = ImageUploadManager.uploadMomentMedia(context, uri)
+                        val uploadedUrl = ImageUploadManager.uploadMomentMedia(context, uri) { pct ->
+                            coroutineScope.launch(Dispatchers.Main) {
+                                uploadStatusText = "Uploading ${index + 1}/${batch.size} ($pct%)..."
+                            }
+                        }
                         if (!uploadedUrl.isNullOrBlank()) {
                             newUrls.add(uploadedUrl)
                         }
@@ -12412,7 +12530,7 @@ fun PostMomentDialog(
                         if (rejectedLongVideoSec != null) {
                             Toast.makeText(
                                 context,
-                                "⚠️ Reel video maximum 45 seconds allowed! Selected video is ${rejectedLongVideoSec}s.",
+                                "⚠️ Reel video maximum 90 seconds (1.5 min) allowed! Selected video is ${rejectedLongVideoSec}s.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -12420,7 +12538,9 @@ fun PostMomentDialog(
                             pickedMediaUrls.addAll(newUrls)
                             Toast.makeText(context, "${newUrls.size} media item(s) ready to share!", Toast.LENGTH_SHORT).show()
                         } else if (rejectedLongVideoSec == null) {
-                            Toast.makeText(context, "Media upload failed. Choose a photo or ≤45s Reel video.", Toast.LENGTH_SHORT).show()
+                            val errReason = ImageUploadManager.lastMomentUploadError?.take(90)
+                            val msg = if (!errReason.isNullOrBlank()) "Upload failed: $errReason" else "Media upload failed. Choose a photo or ≤90s Reel video."
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }
                     }
                 } catch (e: Throwable) {
@@ -12716,7 +12836,11 @@ fun EditMomentDialog(
                         withContext(Dispatchers.Main) {
                             uploadStatusText = "Uploading ${index + 1}/${batch.size}..."
                         }
-                        val uploadedUrl = ImageUploadManager.uploadMomentMedia(context, uri)
+                        val uploadedUrl = ImageUploadManager.uploadMomentMedia(context, uri) { pct ->
+                            coroutineScope.launch(Dispatchers.Main) {
+                                uploadStatusText = "Uploading ${index + 1}/${batch.size} ($pct%)..."
+                            }
+                        }
                         if (!uploadedUrl.isNullOrBlank()) {
                             newUrls.add(uploadedUrl)
                         }
@@ -12725,7 +12849,7 @@ fun EditMomentDialog(
                         if (rejectedLongVideoSec != null) {
                             Toast.makeText(
                                 context,
-                                "⚠️ Reel video maximum 45 seconds allowed! Selected video is ${rejectedLongVideoSec}s.",
+                                "⚠️ Reel video maximum 90 seconds (1.5 min) allowed! Selected video is ${rejectedLongVideoSec}s.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
@@ -12733,7 +12857,9 @@ fun EditMomentDialog(
                             pickedMediaUrls.addAll(newUrls)
                             Toast.makeText(context, "${newUrls.size} media item(s) added!", Toast.LENGTH_SHORT).show()
                         } else if (rejectedLongVideoSec == null) {
-                            Toast.makeText(context, "Media upload failed. Choose a photo or ≤45s Reel video.", Toast.LENGTH_SHORT).show()
+                            val errReason = ImageUploadManager.lastMomentUploadError?.take(90)
+                            val msg = if (!errReason.isNullOrBlank()) "Upload failed: $errReason" else "Media upload failed. Choose a photo or ≤90s Reel video."
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                         }
                     }
                 } catch (e: Throwable) {

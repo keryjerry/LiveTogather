@@ -274,9 +274,10 @@ object ProgressionAutomationService {
                         id = docId,
                         targetUserId = uid,
                         senderId = "system_livetogather",
-                        senderName = "LiveTogather Official",
+                        senderName = "Reward Assistant",
                         senderPhoto = "",
                         type = "assistant_reward",
+                        senderType = "reward_assistant",
                         title = rule.title,
                         message = rule.description,
                         timestamp = System.currentTimeMillis(),
@@ -285,7 +286,10 @@ object ProgressionAutomationService {
                         rewardItemType = rule.rewardItemType,
                         rewardItemName = rule.rewardItemName,
                         rewardDurationHours = rule.durationHours,
-                        rewardClaimed = false
+                        rewardClaimed = false,
+                        status = "SUCCESS",
+                        deepLinkRoute = "inbox/reward_detail",
+                        viewTab = "rewards"
                     )
                     notifRef.set(notif, SetOptions.merge())
                         .addOnSuccessListener {

@@ -90,7 +90,18 @@ object ImageUploadManager {
         } ?: firestoreDataUri
     }
 
-    suspend fun uploadMomentMedia(context: Context, uri: Uri): String? {
+    private const val MAX_REEL_VIDEO_BYTES = 150L * 1024L * 1024L // 150 MB (matches storage.rules)
+
+    @Volatile
+    var lastMomentUploadError: String? = null
+        private set
+
+    suspend fun uploadMomentMedia(
+        context: Context,
+        uri: Uri,
+        onProgress: ((Int) -> Unit)? = null
+    ): String? = withContext(Dispatchers.IO) {
+        lastMomentUploadError = null
         val rawType = context.contentResolver.getType(uri)
         val uriStr = uri.toString().lowercase()
         val contentType = rawType ?: when {
@@ -98,9 +109,12 @@ object ImageUploadManager {
             else -> "video/mp4"
         }
         if (contentType.startsWith("image/")) {
-            return uploadImage(context, uri, "moments")
+            return@withContext uploadImage(context, uri, "moments")
         }
-        if (!contentType.startsWith("video/") && !uriStr.contains("video")) return null
+        if (!contentType.startsWith("video/") && !uriStr.contains("video")) {
+            lastMomentUploadError = "Unsupported media format ($contentType)."
+            return@withContext null
+        }
 
         val extension = when (contentType.substringAfter('/').lowercase()) {
             "quicktime" -> "mov"
@@ -109,11 +123,15 @@ object ImageUploadManager {
             "3gpp" -> "3gp"
             else -> "mp4"
         }
-        val storageRef = FirebaseStorage.getInstance().reference
+        val storage = FirebaseStorage.getInstance().apply {
+            maxUploadRetryTimeMillis = 120_000L
+            maxOperationRetryTimeMillis = 60_000L
+        }
+        val storageRef = storage.reference
             .child("moments/${UUID.randomUUID()}.$extension")
         val metadata = StorageMetadata.Builder().setContentType(contentType).build()
         var tempCacheFile: java.io.File? = null
-        return try {
+        return@withContext try {
             val uploadUri = try {
                 val tmp = java.io.File.createTempFile("reel_upload_", ".$extension", context.cacheDir)
                 context.contentResolver.openInputStream(uri)?.use { input ->
@@ -122,6 +140,12 @@ object ImageUploadManager {
                     }
                 }
                 if (tmp.exists() && tmp.length() > 0L) {
+                    if (tmp.length() >= MAX_REEL_VIDEO_BYTES) {
+                        val sizeMb = tmp.length() / (1024 * 1024)
+                        tmp.delete()
+                        lastMomentUploadError = "Video too large (${sizeMb}MB). Max 150MB allowed."
+                        return@withContext null
+                    }
                     tempCacheFile = tmp
                     Uri.fromFile(tmp)
                 } else {
@@ -133,7 +157,16 @@ object ImageUploadManager {
                 uri
             }
             try {
-                storageRef.putFile(uploadUri, metadata).await()
+                val task = storageRef.putFile(uploadUri, metadata)
+                if (onProgress != null) {
+                    task.addOnProgressListener { snap ->
+                        if (snap.totalByteCount > 0L) {
+                            val pct = ((100L * snap.bytesTransferred) / snap.totalByteCount).toInt().coerceIn(0, 100)
+                            onProgress(pct)
+                        }
+                    }
+                }
+                task.await()
             } catch (putFileErr: Exception) {
                 Log.w(TAG, "putFile failed (${putFileErr.message}), falling back to putStream")
                 context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -142,6 +175,7 @@ object ImageUploadManager {
             }
             storageRef.downloadUrl.await().toString()
         } catch (e: Exception) {
+            lastMomentUploadError = e.localizedMessage ?: "Video upload failed"
             Log.e(TAG, "Reel video upload failed: ${e.message}", e)
             null
         } finally {

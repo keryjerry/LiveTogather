@@ -37,6 +37,9 @@ class LiveTogatherFirebaseMessagingService : FirebaseMessagingService() {
 
         val roomId = data["roomId"] ?: data["room_id"] ?: ""
         val senderId = data["senderId"] ?: data["sender_id"] ?: data["chatUserId"] ?: data["partnerUid"] ?: ""
+        val msgId = data["msgId"] ?: data["eventId"] ?: ""
+        val deepLinkRoute = data["deepLinkRoute"].orEmpty()
+        val viewTab = data["viewTab"].orEmpty()
 
         val rawTitle = remoteMessage.notification?.title
             ?: data["title"]
@@ -46,19 +49,42 @@ class LiveTogatherFirebaseMessagingService : FirebaseMessagingService() {
             ?: data["message"]
             ?: "Greetings from LiveTogather! A host you follow is now live. Tap to join!"
 
-        val isLive = rawTitle.contains("LIVE", ignoreCase = true) || rawBody.contains("LIVE", ignoreCase = true)
-        val isPurchase = rawTitle.contains("Diamond", ignoreCase = true) || rawTitle.contains("Coin", ignoreCase = true)
+        val upperType = msgType.uppercase()
+        val isRecharge = upperType == "RECHARGE_OFFICIAL" || upperType == "RECHARGE_ASSISTANT"
+        val isReward = upperType == "REWARD_ASSISTANT" || upperType == "ASSISTANT_REWARD" || upperType == "LEVEL_UP"
+        val isGift = upperType == "GIFT_RECEIVED" || upperType == "GIFT_REWARD" || upperType == "CREATOR_EARNING"
+        val openInbox = isRecharge || isReward || isGift || deepLinkRoute.startsWith("inbox")
+        val resolvedViewTab = viewTab.ifBlank {
+            when {
+                isRecharge -> "recharge"
+                isGift -> "gifts"
+                isReward -> "rewards"
+                else -> ""
+            }
+        }
+        val resolvedRoute = deepLinkRoute.ifBlank {
+            if (resolvedViewTab.isNotBlank()) "inbox/$resolvedViewTab" else ""
+        }
+
+        val isLive = !openInbox && (rawTitle.contains("LIVE", ignoreCase = true) || rawBody.contains("LIVE", ignoreCase = true))
+        val isPurchase = isRecharge || rawTitle.contains("Diamond", ignoreCase = true) || rawTitle.contains("Coin", ignoreCase = true)
         val giftId = data["giftId"].orEmpty()
 
         AppNotificationHelper.showSystemNotification(
             context = applicationContext,
             title = rawTitle,
             message = rawBody,
-            roomId = roomId.ifBlank { null },
-            chatPartnerUid = senderId.ifBlank { null },
+            roomId = if (openInbox) null else roomId.ifBlank { null },
+            chatPartnerUid = if (openInbox) null else senderId.ifBlank { null },
             isLiveAlert = isLive,
             isPurchaseAlert = isPurchase,
-            giftId = giftId.ifBlank { null }
+            giftId = giftId.ifBlank { null },
+            openInbox = openInbox,
+            msgId = msgId.ifBlank { null },
+            viewTab = resolvedViewTab.ifBlank { null },
+            deepLinkRoute = resolvedRoute.ifBlank { null },
+            isRechargeAlert = isRecharge,
+            isRewardAlert = isReward || isGift
         )
     }
 

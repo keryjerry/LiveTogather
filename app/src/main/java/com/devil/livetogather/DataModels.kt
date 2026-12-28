@@ -2092,7 +2092,8 @@ data class NotificationItem(
     val senderId: String = "",
     val senderName: String = "",
     val senderPhoto: String = "",
-    val type: String = "like", // "like", "superstar", "match", "message", "gift_reward", "creator_earning", "level_up", "assistant_reward"
+    val type: String = "like", // "like", "superstar", "match", "message", "gift_reward", "creator_earning", "level_up", "assistant_reward", "reward_assistant", "recharge_official", "recharge_assistant"
+    val senderType: String = "", // "official" | "recharge_assistant" | "reward_assistant" | "gift_received"
     val title: String = "",
     val message: String = "",
     val timestamp: Long = System.currentTimeMillis(),
@@ -2101,6 +2102,7 @@ data class NotificationItem(
     val giftId: String = "",
     val giftName: String = "",
     val diamondsReceived: Long = 0L,
+    val diamondValue: Long = 0L,
     val earningsInr: Double = 0.0,
     val giftEmoji: String = "",
     val quantity: Int = 1,
@@ -2108,7 +2110,17 @@ data class NotificationItem(
     val rewardItemType: String = "", // "avatar_frame" or "mic_effect"
     val rewardItemName: String = "",
     val rewardDurationHours: Int = 0,
-    val rewardClaimed: Boolean = false
+    val rewardClaimed: Boolean = false,
+    val transactionId: String = "",
+    val orderId: String = "",
+    val amountPaid: String = "",
+    val currency: String = "INR",
+    val diamondsCredited: Long = 0L,
+    val bonusDiamonds: Long = 0L,
+    val walletBalanceAfter: Long = 0L,
+    val status: String = "",
+    val deepLinkRoute: String = "",
+    val viewTab: String = ""
 )
 
 data class RoomMember(

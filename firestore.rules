@@ -775,7 +775,22 @@ service cloud.firestore {
       // User private notifications subcollection
       match /notifications/{notifId} {
         allow read: if isOwner(userId) || isAdmin();
-        allow write: if isAuthenticated();
+        allow create: if isAuthenticated() &&
+          !(request.resource.data.get('type', '') in ['recharge_official', 'recharge_assistant']) &&
+          !(request.resource.data.get('senderType', '') in ['official', 'recharge_assistant']);
+        allow update: if isAuthenticated() && (
+          (
+            resource.data.get('type', '') in ['recharge_official', 'recharge_assistant'] &&
+            isOwner(userId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'rewardClaimed'])
+          ) ||
+          (
+            !(resource.data.get('type', '') in ['recharge_official', 'recharge_assistant']) &&
+            !(request.resource.data.get('type', '') in ['recharge_official', 'recharge_assistant']) &&
+            !(request.resource.data.get('senderType', '') in ['official', 'recharge_assistant'])
+          )
+        );
+        allow delete: if isAuthenticated();
       }
 
       // Profile Visitors subcollection: users/{userId}/profile_visitors/{visitorId}

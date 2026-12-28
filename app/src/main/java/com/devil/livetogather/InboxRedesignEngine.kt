@@ -124,6 +124,24 @@ fun ModernInboxScreen(
     var selectedActionMatch by remember { mutableStateOf<Pair<MatchItem, UserProfile>?>(null) }
     var showOfficialAssistantThread by remember { mutableStateOf(false) }
     var officialThreadInitialTab by remember { mutableStateOf("all") }
+    var officialThreadInitialMsgId by remember { mutableStateOf<String?>(null) }
+
+    // Auto-open Official Assistant / Recharge / Reward / Gift View tab from clickable notification deep links
+    LaunchedEffect(
+        MainActivity.pendingDeepLinkInboxTab.value,
+        MainActivity.pendingDeepLinkInboxMsgId.value
+    ) {
+        val targetTab = MainActivity.pendingDeepLinkInboxTab.value
+        val targetMsgId = MainActivity.pendingDeepLinkInboxMsgId.value
+        if (!targetTab.isNullOrBlank() || !targetMsgId.isNullOrBlank()) {
+            officialThreadInitialTab = targetTab?.ifBlank { "all" } ?: "all"
+            officialThreadInitialMsgId = targetMsgId
+            showOfficialAssistantThread = true
+            MainActivity.pendingDeepLinkInboxTab.value = null
+            MainActivity.pendingDeepLinkInboxMsgId.value = null
+            MainActivity.pendingDeepLinkRoute.value = null
+        }
+    }
 
     // Real-time Official System & Reward Notifications from Firestore (`users/{uid}/notifications`)
     val officialSystemMessages = remember { mutableStateListOf<NotificationItem>() }
@@ -222,7 +240,17 @@ fun ModernInboxScreen(
         }
     }
     val officialInboxTypes = remember {
-        setOf("gift_reward", "creator_earning", "gift_received", "level_up", "assistant_reward", "system")
+        setOf(
+            "gift_reward",
+            "creator_earning",
+            "gift_received",
+            "level_up",
+            "assistant_reward",
+            "reward_assistant",
+            "recharge_official",
+            "recharge_assistant",
+            "system"
+        )
     }
     val officialMessages = officialSystemMessages
         .filter { it.type.lowercase() in officialInboxTypes }
@@ -704,7 +732,10 @@ fun ModernInboxScreen(
                 items(timelineItems, key = { it.first }) { (entryKey, _) ->
                     if (entryKey == "official_assistant") {
                         val previewText = when {
-                            latestOfficialMsg == null -> "[Official Assistant] Rewards, gifts & level-ups"
+                            latestOfficialMsg == null -> "[Official Assistant] Recharge, rewards, gifts & level-ups"
+                            latestOfficialMsg.type.equals("recharge_official", true) -> "[LiveTogather] ${latestOfficialMsg.title}"
+                            latestOfficialMsg.type.equals("recharge_assistant", true) -> "[Recharge Assistant] ${latestOfficialMsg.title}"
+                            latestOfficialMsg.type.equals("reward_assistant", true) -> "[Reward Assistant] ${latestOfficialMsg.title}"
                             latestOfficialMsg.rewardItemId.isNotBlank() -> "[Reward] ${latestOfficialMsg.title}"
                             latestOfficialMsg.giftId.isNotBlank() -> "[Gift] ${latestOfficialMsg.message}"
                             latestOfficialMsg.type.equals("level_up", true) -> "[Level Up] ${latestOfficialMsg.title}"
@@ -739,6 +770,7 @@ fun ModernInboxScreen(
                             },
                             onClick = {
                                 officialThreadInitialTab = "all"
+                                officialThreadInitialMsgId = null
                                 showOfficialAssistantThread = true
                                 markAllOfficialMessagesSeen()
                             }
@@ -1022,6 +1054,7 @@ fun ModernInboxScreen(
         OfficialAssistantInboxDialog(
             messages = officialMessages,
             initialTab = officialThreadInitialTab,
+            initialSelectedMsgId = officialThreadInitialMsgId,
             currentUser = currentUser,
             db = db,
             onUserUpdated = onUserUpdated,
@@ -1033,7 +1066,10 @@ fun ModernInboxScreen(
                     }
                 }
             },
-            onDismiss = { showOfficialAssistantThread = false }
+            onDismiss = {
+                showOfficialAssistantThread = false
+                officialThreadInitialMsgId = null
+            }
         )
     }
 
@@ -1396,6 +1432,7 @@ private fun SeamlessPersonalChatRow(
 private fun OfficialAssistantInboxDialog(
     messages: List<NotificationItem>,
     initialTab: String,
+    initialSelectedMsgId: String? = null,
     currentUser: UserProfile,
     db: FirebaseFirestore,
     onUserUpdated: (UserProfile) -> Unit,
@@ -1403,17 +1440,43 @@ private fun OfficialAssistantInboxDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedFilter by remember { mutableStateOf(initialTab) } // "all", "rewards", "gifts"
+    var selectedFilter by remember(initialTab) { mutableStateOf(initialTab) } // "all", "recharge", "gifts", "rewards"
     var equippingNotifId by remember { mutableStateOf<String?>(null) }
     val locallyClaimedIds = remember { mutableStateListOf<String>() }
+    var detailReceiptMessage by remember { mutableStateOf<NotificationItem?>(null) }
+    var handledInitialMsgId by remember(initialSelectedMsgId) { mutableStateOf(false) }
 
-    val filtered = messages.filter { msg ->
-        val t = msg.type.lowercase()
-        when (selectedFilter) {
-            "gifts" -> t == "gift_reward" || t == "creator_earning" || t == "gift_received" || msg.giftId.isNotBlank()
-            "rewards" -> t == "assistant_reward" || t == "level_up" || msg.rewardItemId.isNotBlank()
-            else -> true
+    // Auto-open the exact receipt/detail sheet when deep-linked from a notification tap
+    LaunchedEffect(initialSelectedMsgId, messages.size) {
+        if (!handledInitialMsgId && !initialSelectedMsgId.isNullOrBlank()) {
+            val found = messages.firstOrNull { it.id == initialSelectedMsgId }
+            if (found != null) {
+                detailReceiptMessage = found
+                handledInitialMsgId = true
+            }
         }
+    }
+
+    val filtered = remember(messages.toList(), selectedFilter) {
+        messages.filter { msg ->
+            val t = msg.type.lowercase()
+            when (selectedFilter) {
+                "recharge" -> t == "recharge_official" || t == "recharge_assistant" || msg.transactionId.isNotBlank() || msg.orderId.isNotBlank()
+                "gifts" -> t == "gift_reward" || t == "creator_earning" || t == "gift_received" || msg.giftId.isNotBlank()
+                "rewards" -> t == "reward_assistant" || t == "assistant_reward" || t == "level_up" || msg.rewardItemId.isNotBlank()
+                else -> true
+            }
+        }
+    }
+
+    // Aggregate gift summary for the Gift Receipts tab (computed in-memory, zero extra Firestore reads)
+    val giftSummary = remember(filtered, selectedFilter) {
+        if (selectedFilter != "gifts") null
+        else Triple(
+            filtered.sumOf { it.quantity.coerceAtLeast(1) },
+            filtered.sumOf { it.diamondsReceived },
+            filtered.sumOf { it.earningsInr }
+        )
     }
 
     Dialog(
@@ -1461,19 +1524,27 @@ private fun OfficialAssistantInboxDialog(
                             )
                         }
                     }
-                    Text("Automated Rewards, Gift Settlements & Level Ups", color = InboxTextSecondary, fontSize = 11.sp)
+                    Text("Recharge Receipts, Gift Settlements & Reward Assistant", color = InboxTextSecondary, fontSize = 11.sp)
                 }
             }
 
-            // Filter Pills
-            Row(
+            // Filter Pills (horizontally scrollable so all 4 tabs stay crisp on compact screens)
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("all" to "All Messages", "rewards" to "⭐ Rewards & Level Up", "gifts" to "🎁 Gift Receipts").forEach { (key, label) ->
+                items(
+                    listOf(
+                        "all" to "All Messages",
+                        "recharge" to "💳 Recharge",
+                        "gifts" to "🎁 Gift Receipts",
+                        "rewards" to "⭐ Rewards"
+                    )
+                ) { (key, label) ->
                     val isSel = selectedFilter == key
                     Surface(
                         color = if (isSel) InboxAccentIndigo else Color(0xFFF1F1F8),
@@ -1493,6 +1564,38 @@ private fun OfficialAssistantInboxDialog(
 
             HorizontalDivider(color = InboxDividerHairline, thickness = 1.dp)
 
+            // Gift Summary Banner on Gift Receipts tab
+            if (giftSummary != null && filtered.isNotEmpty()) {
+                val (totalGiftCount, totalDiamondsGot, totalInrGot) = giftSummary
+                Surface(
+                    color = Color(0xFFF3EEFF),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, InboxAccentIndigo.copy(alpha = 0.2f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Received Gifts Summary", color = InboxTextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Total items: $totalGiftCount gifts", color = InboxTextSecondary, fontSize = 11.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("%,d 💎".format(totalDiamondsGot), color = InboxAccentIndigo, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                            if (totalInrGot > 0.0) {
+                                Text("₹%.2f Host Earnings".format(Locale.US, totalInrGot), color = Color(0xFF059669), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
             if (filtered.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
@@ -1501,7 +1604,7 @@ private fun OfficialAssistantInboxDialog(
                         Text("No messages in this section yet", color = InboxTextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            "Gift receipts, level-up alerts, and free 24h / 3-day 3D frame & mic effect rewards appear right here automatically!",
+                            "Recharge receipts, gift settlements, Reward Assistant bonuses, and level-up alerts appear right here automatically!",
                             color = InboxTextSecondary,
                             fontSize = 12.5.sp,
                             textAlign = TextAlign.Center
@@ -1518,6 +1621,10 @@ private fun OfficialAssistantInboxDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(filtered, key = { it.id.ifBlank { it.timestamp.toString() } }) { msg ->
+                        val lowerType = msg.type.lowercase()
+                        val isRechargeMsg = lowerType == "recharge_official" || lowerType == "recharge_assistant"
+                        val isGiftMsg = lowerType == "gift_reward" || lowerType == "creator_earning" || lowerType == "gift_received" || msg.giftId.isNotBlank()
+                        val isRewardMsg = lowerType == "reward_assistant" || lowerType == "assistant_reward" || lowerType == "level_up"
                         val hasRewardItem = msg.rewardItemId.isNotBlank()
                         val isClaimed = msg.rewardClaimed || msg.id in locallyClaimedIds
                         val giftThumbRes = if (msg.giftId.isNotBlank()) giftThumbnailResourceId(msg.giftId) else 0
@@ -1527,21 +1634,28 @@ private fun OfficialAssistantInboxDialog(
                             else -> 0
                         }
                         val previewRes = if (giftThumbRes != 0) giftThumbRes else rewardThumbRes
+                        val senderBadgeLabel = when {
+                            lowerType == "recharge_official" -> "LiveTogather"
+                            lowerType == "recharge_assistant" -> "Recharge Assistant"
+                            lowerType == "reward_assistant" || lowerType == "assistant_reward" -> "Reward Assistant"
+                            isGiftMsg -> "Gift Receipt"
+                            else -> msg.senderName.ifBlank { "LiveTogather" }
+                        }
 
                         Surface(
                             color = Color.White,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (hasRewardItem) InboxAccentIndigo.copy(alpha = 0.25f) else Color(0xFFECECF4)
+                                when {
+                                    isRechargeMsg -> Color(0xFF10B981).copy(alpha = 0.35f)
+                                    hasRewardItem -> InboxAccentIndigo.copy(alpha = 0.25f)
+                                    else -> Color(0xFFECECF4)
+                                }
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    if (!hasRewardItem && msg.senderId.isNotBlank() && msg.senderId != "system_livetogather" && msg.senderId != currentUser.uid) {
-                                        onOpenSenderChat(msg.senderId)
-                                    }
-                                }
+                                .clickable { detailReceiptMessage = msg }
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1560,12 +1674,13 @@ private fun OfficialAssistantInboxDialog(
                                             modifier = Modifier
                                                 .size(48.dp)
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(InboxTopLavender),
+                                                .background(if (isRechargeMsg) Color(0xFFECFDF5) else InboxTopLavender),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = when {
-                                                    hasRewardItem -> "✨"
+                                                    isRechargeMsg -> "💎"
+                                                    hasRewardItem || isRewardMsg -> "✨"
                                                     msg.type.equals("level_up", true) -> "⭐"
                                                     else -> "🎁"
                                                 },
@@ -1582,22 +1697,33 @@ private fun OfficialAssistantInboxDialog(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = msg.title.ifBlank { "LiveTogather Official" },
-                                                color = InboxTextPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                color = if (isRechargeMsg) Color(0xFFECFDF5) else InboxTopLavender,
+                                                shape = RoundedCornerShape(50)
+                                            ) {
+                                                Text(
+                                                    text = senderBadgeLabel,
+                                                    color = if (isRechargeMsg) Color(0xFF059669) else InboxAccentIndigo,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
                                             Text(
                                                 text = formatInboxTime(msg.timestamp),
                                                 color = InboxTextSecondary,
                                                 fontSize = 11.sp
                                             )
                                         }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = msg.title.ifBlank { "LiveTogather Official" },
+                                            color = InboxTextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Spacer(modifier = Modifier.height(3.dp))
                                         Text(
                                             text = msg.message,
@@ -1605,6 +1731,47 @@ private fun OfficialAssistantInboxDialog(
                                             fontSize = 12.5.sp,
                                             lineHeight = 17.sp
                                         )
+                                    }
+                                }
+
+                                // View Receipt / Breakdown Action Row (Recharge, Gift, Reward)
+                                if (isRechargeMsg || isGiftMsg || isRewardMsg) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val highlightText = when {
+                                            isRechargeMsg && msg.diamondsCredited > 0L -> "+%,d 💎 • %s".format(msg.diamondsCredited, msg.amountPaid.ifBlank { "Verified" })
+                                            isGiftMsg && msg.earningsInr > 0.0 -> "₹%.2f • +%,d 💎".format(Locale.US, msg.earningsInr, msg.diamondsReceived)
+                                            isGiftMsg -> "%,d x %s • +%,d 💎".format(msg.quantity.coerceAtLeast(1), msg.giftName.ifBlank { "Gift" }, msg.diamondsReceived)
+                                            msg.diamondsCredited > 0L -> "+%,d 💎 Credited".format(msg.diamondsCredited)
+                                            else -> "Tap View for details"
+                                        }
+                                        Text(
+                                            text = highlightText,
+                                            color = if (isRechargeMsg) Color(0xFF059669) else InboxAccentIndigo,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            color = InboxAccentIndigo.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.clickable { detailReceiptMessage = msg }
+                                        ) {
+                                            Text(
+                                                text = "View",
+                                                color = InboxAccentIndigo,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1686,6 +1853,146 @@ private fun OfficialAssistantInboxDialog(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Structured "View" Receipt & Breakdown Detail Dialog
+    detailReceiptMessage?.let { receipt ->
+        InboxReceiptDetailDialog(
+            msg = receipt,
+            currentUserId = currentUser.uid,
+            onOpenSenderChat = { senderUid ->
+                detailReceiptMessage = null
+                onOpenSenderChat(senderUid)
+            },
+            onDismiss = { detailReceiptMessage = null }
+        )
+    }
+}
+
+@Composable
+private fun InboxReceiptDetailDialog(
+    msg: NotificationItem,
+    currentUserId: String,
+    onOpenSenderChat: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val lowerType = msg.type.lowercase()
+    val isRecharge = lowerType == "recharge_official" || lowerType == "recharge_assistant"
+    val isGift = lowerType == "gift_reward" || lowerType == "creator_earning" || lowerType == "gift_received" || msg.giftId.isNotBlank()
+    val formattedDate = remember(msg.timestamp) {
+        if (msg.timestamp > 0L) {
+            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(msg.timestamp))
+        } else "Just now"
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when {
+                            isRecharge -> "💳 Recharge Receipt"
+                            isGift -> "🎁 Gift Receipt Breakdown"
+                            else -> "⭐ Reward Assistant Detail"
+                        },
+                        color = InboxTextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = InboxTextSecondary)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(msg.title.ifBlank { "LiveTogather Official" }, color = InboxAccentIndigo, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(msg.message, color = Color(0xFF474C66), fontSize = 12.5.sp, lineHeight = 18.sp)
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = InboxDividerHairline)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val rows = buildList {
+                    add("Sender" to msg.senderName.ifBlank { "LiveTogather" })
+                    add("Status" to msg.status.ifBlank { "SUCCESS" })
+                    if (isRecharge) {
+                        if (msg.transactionId.isNotBlank()) add("Transaction ID" to msg.transactionId)
+                        if (msg.orderId.isNotBlank()) add("Order ID" to msg.orderId)
+                        if (msg.amountPaid.isNotBlank()) add("Amount Paid" to "${msg.amountPaid} (${msg.currency.ifBlank { "INR" }})")
+                        if (msg.diamondsCredited > 0L) add("Diamonds Credited" to "%,d 💎".format(msg.diamondsCredited))
+                        if (msg.bonusDiamonds > 0L) add("Bonus Diamonds" to "+%,d 💎".format(msg.bonusDiamonds))
+                        if (msg.walletBalanceAfter > 0L) add("Wallet Balance After" to "%,d 💎".format(msg.walletBalanceAfter))
+                    } else if (isGift) {
+                        if (msg.giftName.isNotBlank()) add("Gift" to "${msg.giftEmoji} ${msg.giftName}".trim())
+                        if (msg.giftId.isNotBlank()) add("Gift ID" to msg.giftId)
+                        add("Quantity" to "${msg.quantity.coerceAtLeast(1)}")
+                        if (msg.diamondValue > 0L) add("Gift Value" to "%,d 💎".format(msg.diamondValue))
+                        add("Diamonds Received" to "+%,d 💎".format(msg.diamondsReceived))
+                        if (msg.earningsInr > 0.0) add("Creator Earnings" to "₹%.2f".format(Locale.US, msg.earningsInr))
+                        if (msg.roomId.isNotBlank()) add("Room ID" to msg.roomId)
+                    } else {
+                        if (msg.diamondsCredited > 0L) add("Diamonds Credited" to "+%,d 💎".format(msg.diamondsCredited))
+                        if (msg.walletBalanceAfter > 0L) add("Wallet Balance After" to "%,d 💎".format(msg.walletBalanceAfter))
+                        if (msg.rewardItemName.isNotBlank()) add("Reward Item" to msg.rewardItemName)
+                        if (msg.rewardDurationHours > 0) add("Duration" to "${msg.rewardDurationHours}h")
+                    }
+                    add("Time" to formattedDate)
+                }
+
+                rows.forEach { (label, value) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(label, color = InboxTextSecondary, fontSize = 12.sp)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = value,
+                            color = InboxTextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.End,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isGift && msg.senderId.isNotBlank() && msg.senderId != "system_livetogather" && msg.senderId != currentUserId) {
+                        OutlinedButton(
+                            onClick = { onOpenSenderChat(msg.senderId) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Message Sender", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = InboxAccentIndigo),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Close", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

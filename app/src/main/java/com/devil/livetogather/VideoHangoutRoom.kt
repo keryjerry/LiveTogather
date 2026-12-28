@@ -1410,26 +1410,19 @@ fun VideoHangoutRoomDialog(
                                 Text("🔞 18+", color = Color(0xFFFF5252), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
                         }
+
+                        // Visible, Minimal Boxed Share Button right next to Top-Left Room Header Box
+                        RoomTopShareBoxButton(
+                            onClick = { showShareInviteDialog = true }
+                        )
                     }
 
-                    // Top-Right: Share, Viewers, PK Battle, Settings, Power (Exact Audio Room Layout & Spacing - Zero Touching)
+                    // Top-Right: Viewers, PK Battle, Settings, Power (Zero Overlap)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.padding(end = 2.dp)
                     ) {
-                        // 0. Share / Invite Friends Button (Exact Audio Room Top Bar Position)
-                        IconButton(
-                            onClick = { showShareInviteDialog = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share",
-                                tint = BrandGold,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
 
                         // 1. Viewer Count Badge (Tap opens list)
                         Surface(

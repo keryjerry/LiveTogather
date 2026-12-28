@@ -1070,6 +1070,7 @@ fun CreateRoomDialog(
         )
     }
     var showVideoSafetyGuidelinesModal by remember { mutableStateOf(false) }
+    var showThemePickerGrid by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     val isKeyboardOpen = WindowInsets.isImeVisible
@@ -1137,13 +1138,13 @@ fun CreateRoomDialog(
                     ) {
                         Column {
                             Text(
-                                text = "🎙️ Create Hangout Room",
+                                text = "🎙️ Create Audio Room",
                                 color = Color.White,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Host your own live audio intent lounge",
+                                text = "Enter room name to start your live Audio Lounge",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
@@ -1156,7 +1157,7 @@ fun CreateRoomDialog(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Room Title Field
-                    Text("Room Title", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Room Name", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     OutlinedTextField(
                         value = roomTitle,
@@ -1203,269 +1204,221 @@ fun CreateRoomDialog(
                         )
                     }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                // Room Type Selector: Standard 12-Mic Audio Lounge vs 20-Mic PK Battle Room (Locked below Level 20 unless 1M Diamonds)
-                val createWealthLvl = LevelBadgeSystem.getEffectiveWealthLevel(currentUser)
-                val createCharmLvl = LevelBadgeSystem.getEffectiveCharmLevel(currentUser)
-                val createMaxLvl = maxOf(createWealthLvl, createCharmLvl, currentUser.level)
-                val canUnlockPk20AtCreate = currentUser.canUnlockPk20MicRoom(createMaxLvl)
-                Text("Room Type", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isAudioSelected = selectedRoomType != "pk_battle"
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isAudioSelected) Brush.horizontalGradient(listOf(BrandCoral, BrandOrange))
-                                else Brush.linearGradient(listOf(BrandDark, BrandDark))
-                            )
-                            .border(
-                                1.dp,
-                                if (isAudioSelected) Color.White.copy(alpha = 0.85f) else BrandBorder,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { selectedRoomType = "audio" }
-                            .padding(vertical = 10.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "🎙️ Audio Lounge",
-                                color = Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "12 Mics • Standard",
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 9.5.sp,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+                    // Single Top Default Theme Preview (Tap to Open Professional Grid Theme Picker)
+                    val availableThemes = remember {
+                        ROOM_THEME_PRESETS.filter { it.imageUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID }
                     }
-
-                    val isPkSelected = selectedRoomType == "pk_battle"
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (isPkSelected) Brush.horizontalGradient(listOf(Color(0xFFFF6D00), Color(0xFFFFB300)))
-                                else Brush.linearGradient(listOf(BrandDark, BrandDark))
-                            )
-                            .border(
-                                1.dp,
-                                if (isPkSelected) Color(0xFFFFD54F) else if (canUnlockPk20AtCreate) Color(0x88FF9800) else BrandBorder,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable {
-                                if (!canUnlockPk20AtCreate) {
-                                    Toast.makeText(
-                                        context,
-                                        "🔒 20-Mic PK Battle Room requires VIP or Level 20+ (or 1,000,000 💎)!",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                } else {
-                                    selectedRoomType = "pk_battle"
-                                }
-                            }
-                            .padding(vertical = 10.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (canUnlockPk20AtCreate) "⚔️ 20-Mic PK" else "🔒 20-Mic PK",
-                                color = if (isPkSelected) Color.White else if (canUnlockPk20AtCreate) Color(0xFFFFD54F) else Color(0xFF94A3B8),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = if (canUnlockPk20AtCreate) "10v10 Arena • VIP / Lv.20+" else "Unlocks VIP / Lv.20+",
-                                color = if (isPkSelected) Color.White.copy(alpha = 0.9f) else Color(0xFF94A3B8),
-                                fontSize = 9.5.sp,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Intent Category Selector
-                Text("Select Intent Category", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(CATEGORY_LIST.filter { it.id != "all" && it.id != "video_stream" }) { cat ->
-                        val isSelected = selectedCategory == cat.id
-                        val isVipCat = cat.id == "vip_room"
-                        val isUserVip = currentUser.isVipOrPlatinum() || currentUser.getVipLevel() >= 1
-
-                        Box(
+                    val activeThemePreset = availableThemes.firstOrNull { it.imageUrl == selectedTheme }
+                        ?: availableThemes.firstOrNull()
+                    if (activeThemePreset != null) {
+                        Text("Room Theme", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (isSelected) {
-                                        if (isVipCat) Brush.horizontalGradient(listOf(BrandGold, Color(0xFFFFA000)))
-                                        else Brush.horizontalGradient(listOf(BrandCoral, BrandOrange))
-                                    } else Brush.linearGradient(listOf(BrandDark, BrandDark))
-                                )
-                                .border(
-                                    1.dp,
-                                    if (isSelected) Color.Transparent
-                                    else if (isVipCat) BrandGold.copy(alpha = 0.6f)
-                                    else BrandBorder,
-                                    RoundedCornerShape(50)
-                                )
-                                .clickable {
-                                    if (isVipCat && !isUserVip) {
-                                        Toast.makeText(context, "👑 VIP Room can only be created by VIP Level 1+ members!", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        selectedCategory = cat.id
-                                        if (selectedRoomType != "pk_battle") selectedRoomType = "audio"
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BrandDark)
+                                .border(1.dp, BrandCoral.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .clickable { showThemePickerGrid = true }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = cat.label,
-                                    color = if (isVipCat && !isSelected) BrandGold else Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (isVipCat && !isUserVip) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("🔒", fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Theme Preset Selector (Cinema Theme excluded from creation; activated inside room at Level 5+)
-                Text("Choose Luxury Atmosphere Theme", color = BrandCoral, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(ROOM_THEME_PRESETS.filter { it.imageUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID }) { theme ->
-                        val isCinemaLocked = false
-                        val isSelected = selectedTheme == theme.imageUrl
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                if (isCinemaLocked) {
-                                    Toast.makeText(context, "🎬 Royal Blue Cinema Watch Party unlocks at Room Level 5!", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    selectedTheme = theme.imageUrl
-                                }
-                            }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(70.dp, 48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) BrandCoral else BrandBorder,
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 AsyncImage(
-                                    model = when (theme.imageUrl) {
-                                        WatchPartyCinemaEngine.CINEMA_THEME_ID -> R.drawable.bg_cinema_royal_blue_hd
+                                    model = when (activeThemePreset.imageUrl) {
                                         "vip_royal_stage" -> R.drawable.vip_royal_stage
-                                        else -> theme.imageUrl
+                                        else -> activeThemePreset.imageUrl
                                     },
-                                    contentDescription = theme.name,
-                                    modifier = Modifier.fillMaxSize(),
+                                    contentDescription = activeThemePreset.name,
+                                    modifier = Modifier
+                                        .size(54.dp, 38.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
                                     contentScale = ContentScale.Crop
                                 )
-                                if (isCinemaLocked) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.55f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text("🔒 Lv.5", color = Color(0xFFFFD700), fontSize = 9.sp, fontWeight = FontWeight.Black)
-                                    }
+                                Column {
+                                    Text(activeThemePreset.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Tap to choose from ${availableThemes.size} themes", color = Color.Gray, fontSize = 10.sp)
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = theme.name,
-                                color = if (isSelected) BrandCoral else Color.Gray,
-                                fontSize = 9.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(70.dp),
-                                textAlign = TextAlign.Center
+                                text = "Choose ›",
+                                color = BrandCoral,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
+
+                    // Level Requirements & In-Room Convert Guide
+                    val effWealthLvl = LevelBadgeSystem.getEffectiveWealthLevel(currentUser)
+                    val effCharmLvl = LevelBadgeSystem.getEffectiveCharmLevel(currentUser)
+                    val highestHostLvl = maxOf(effWealthLvl, effCharmLvl, currentUser.level)
+                    val isUnrestrictedOfficial = currentUser.hasRoomModerationAuthority() || WatchPartyCinemaEngine.isUnrestrictedFounderOrCeo(currentUser)
+                    Surface(
+                        color = BrandDark.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BrandBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "📋 Room Level Requirements (Your Level: Lv. $highestHostLvl)",
+                                color = BrandGold,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text("• Level 5+: Audio Room Create (12 Mics) & Cinema Mode", color = Color(0xFFE2E8F0), fontSize = 10.5.sp)
+                            Text("• Level 10+: Love Zone Room Mode", color = Color(0xFFE2E8F0), fontSize = 10.5.sp)
+                            Text("• Level 20+ / VIP: 20-Mic PK Battle Arena", color = Color(0xFFE2E8F0), fontSize = 10.5.sp)
+                            HorizontalDivider(color = BrandBorder, modifier = Modifier.padding(vertical = 3.dp))
+                            Text(
+                                text = "ℹ️ How to Level Up & Convert:\nReach Level 5 by recharging, sending gifts, and staying active daily to unlock room creation. Your first room always starts as an Audio Room — once inside, use Settings / Convert as your level increases.",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                            Text(
+                                text = "📌 लेवल अप गाइड: रिचार्ज करके, गिफ्टिंग करके और कुछ दिन नियमित रूप से ऐप का उपयोग करके अपना लेवल 5 तक बढ़ाएं। लेवल 5 पूरा होते ही आप Audio Room क्रिएट कर सकते हैं और रूम के अंदर Settings / Convert विकल्प से इसे उच्च मोड में बदल सकते हैं।",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
 
-                // Launch Room Button
-                Button(
-                    onClick = {
-                        val isVipCat = selectedCategory == "vip_room"
-                        val isUnrestrictedOfficial = currentUser.hasRoomModerationAuthority() || WatchPartyCinemaEngine.isUnrestrictedFounderOrCeo(currentUser)
-                        val isUserVip = currentUser.isVipOrPlatinum() || currentUser.getVipLevel() >= 1 || isUnrestrictedOfficial
-                        if (isVipCat && !isUserVip) {
-                            Toast.makeText(context, "👑 VIP Room requires VIP Level 1+ membership to create!", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-                        val effWealthLvl = LevelBadgeSystem.getEffectiveWealthLevel(currentUser)
-                        val effCharmLvl = LevelBadgeSystem.getEffectiveCharmLevel(currentUser)
-                        val highestHostLvl = maxOf(effWealthLvl, effCharmLvl)
-
-                        if ((selectedRoomType == "audio" || selectedRoomType == "pk_battle") && highestHostLvl < 3 && !currentUser.photoVerifiedChat && !isUnrestrictedOfficial) {
-                            Toast.makeText(context, "🔒 रूम क्रिएशन नियम: ऑडियो रूम होस्ट करने के लिए न्यूनतम लेवल 3 या सेल्फी वेरिफिकेशन आवश्यक है!", Toast.LENGTH_LONG).show()
-                            return@Button
-                        }
-                        if (selectedRoomType == "pk_battle" && !currentUser.canUnlockPk20MicRoom(maxOf(highestHostLvl, currentUser.level))) {
-                            Toast.makeText(context, "🔒 20-Mic PK Battle Room requires VIP or Level 20+ (or 1,000,000 💎)!", Toast.LENGTH_LONG).show()
-                            return@Button
-                        }
-                        if (selectedCategory == "love_zone" && highestHostLvl < 10 && !isUnrestrictedOfficial) {
-                            Toast.makeText(context, "💍 लव ज़ोन रूम होस्ट करने के लिए न्यूनतम लेवल 10 आवश्यक है!", Toast.LENGTH_LONG).show()
-                            return@Button
-                        }
-                        if ((selectedRoomType == "video" || selectedRoomType == "video_pk") && highestHostLvl < 5 && !isUnrestrictedOfficial) {
-                            Toast.makeText(context, "📹 लाइव वीडियो ब्रॉडकास्ट के लिए न्यूनतम लेवल 5 आवश्यक है!", Toast.LENGTH_LONG).show()
-                            return@Button
-                        }
-                        if (selectedRoomType == "video" || selectedRoomType == "video_pk") {
-                            showVideoSafetyGuidelinesModal = true
-                        } else {
-                            val finalCategory = selectedCategory
-                            val finalTitle = roomTitle.trim().ifEmpty { "${currentUser.name}'s Hangout" }
+                    // Launch Audio Room Button (Strict Minimum Level 5 Gate)
+                    Button(
+                        onClick = {
+                            if (highestHostLvl < 5 && !isUnrestrictedOfficial) {
+                                Toast.makeText(
+                                    context,
+                                    "🔒 रूम क्रिएट करने के लिए न्यूनतम लेवल 5 आवश्यक है! (आपका लेवल: Lv. $highestHostLvl)",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@Button
+                            }
+                            val finalCategory = if (selectedCategory == "vip_room" && !(currentUser.isVipOrPlatinum() || currentUser.getVipLevel() >= 1 || isUnrestrictedOfficial)) {
+                                "free_tonight"
+                            } else {
+                                selectedCategory
+                            }
+                            val finalTitle = roomTitle.trim().ifEmpty { "${currentUser.name}'s Audio Room" }
                             val isDup = existingRoomTitles.any { it.trim().equals(finalTitle, ignoreCase = true) }
                             if (isDup) {
                                 Toast.makeText(context, "This name is already in use, try different.", Toast.LENGTH_LONG).show()
                                 return@Button
                             }
-                            onCreate(finalTitle, finalCategory, selectedTheme, selectedRoomType)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
-                    shape = RoundedCornerShape(50)
+                            val defaultThemeUrl = activeThemePreset?.imageUrl ?: selectedTheme
+                            onCreate(finalTitle, finalCategory, defaultThemeUrl, "audio")
+                        },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandCoral),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Create Audio Room 🎙️", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    }
+            }
+        }
+
+        // Professional 2-Column Grid Theme Picker Dialog
+        if (showThemePickerGrid) {
+            val gridThemes = remember {
+                ROOM_THEME_PRESETS.filter { it.imageUrl != WatchPartyCinemaEngine.CINEMA_THEME_ID }
+            }
+            Dialog(
+                onDismissRequest = { showThemePickerGrid = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = BrandCard),
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .heightIn(max = 520.dp)
+                        .border(1.dp, BrandBorder, RoundedCornerShape(22.dp))
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Launch Room As Host 👑", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("🎨 Choose Room Theme", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text("Select a theme for your Audio Room", color = Color.Gray, fontSize = 11.sp)
+                            }
+                            IconButton(onClick = { showThemePickerGrid = false }) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.Gray)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
+                            items(gridThemes.size) { index ->
+                                val theme = gridThemes[index]
+                                val isSelected = selectedTheme == theme.imageUrl
+                                Column(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(BrandDark)
+                                        .border(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) BrandCoral else BrandBorder,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable {
+                                            selectedTheme = theme.imageUrl
+                                            showThemePickerGrid = false
+                                        }
+                                        .padding(6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    AsyncImage(
+                                        model = when (theme.imageUrl) {
+                                            "vip_royal_stage" -> R.drawable.vip_royal_stage
+                                            else -> theme.imageUrl
+                                        },
+                                        contentDescription = theme.name,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(82.dp)
+                                            .clip(RoundedCornerShape(10.dp)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (isSelected) "✓ ${theme.name}" else theme.name,
+                                        color = if (isSelected) BrandCoral else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -9433,17 +9386,9 @@ fun AudioHangoutRoomDialog(
 
                                 Spacer(modifier = Modifier.width(6.dp))
 
-                                IconButton(
-                                    onClick = { showShareInviteDialog = true },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Share,
-                                        contentDescription = "Share",
-                                        tint = BrandGold,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
+                                RoomTopShareBoxButton(
+                                    onClick = { showShareInviteDialog = true }
+                                )
                             }
 
                             // Right Section (Viewers, PK, Settings, Exit) - Well-spaced, clean & never cut off
@@ -17844,6 +17789,47 @@ fun FullScreenGiftAnimationOverlay(
         }
     }
 
+/**
+ * Reusable, clearly visible, minimal boxed Share button with a curved share arrow.
+ * Placed at the top right next to the room icon/header box across ALL room categories
+ * (Audio Rooms, Video Rooms, Video Streaming, and YouTube / Watch Party Cinema Rooms).
+ */
+@Composable
+fun RoomTopShareBoxButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(34.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xCC1E1B3A),
+        border = BorderStroke(1.2.dp, BrandGold.copy(alpha = 0.9f)),
+        shadowElevation = 4.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color(0xFF7C3AED).copy(alpha = 0.55f),
+                            Color(0xFF2563EB).copy(alpha = 0.45f)
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.IosShare,
+                contentDescription = "Share Room",
+                tint = BrandGold,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
+}
+
 // -------------------------------------------------------------
 // INVITE FOLLOWERS DIALOG (ROOM SHARE & REAL-TIME NOTIFICATIONS)
 // -------------------------------------------------------------
@@ -17861,55 +17847,88 @@ fun InviteFollowersDialog(
     var isLoading by remember { mutableStateOf(true) }
     var isSending by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentUser.uid) {
-        db.collection("users").document(currentUser.uid).collection("followers").get()
-            .addOnSuccessListener { snapshot ->
-                val uids = snapshot.documents.mapNotNull { it.getString("uid") ?: it.id }.filter { it.isNotBlank() && it != currentUser.uid }
-                if (uids.isEmpty()) {
-                    db.collection("users").limit(30).get()
-                        .addOnSuccessListener { usersSnap ->
-                            val list = usersSnap.documents.mapNotNull { parseUserProfileFromDoc(it) }
-                                .filter { it.uid != currentUser.uid }
-                            followers.clear()
-                            followers.addAll(list)
-                            isLoading = false
-                        }
-                        .addOnFailureListener { isLoading = false }
-                } else {
-                    val list = mutableListOf<UserProfile>()
-                    var count = 0
-                    for (fUid in uids) {
-                        db.collection("users").document(fUid).get()
-                            .addOnSuccessListener { doc ->
-                                if (doc != null && doc.exists()) {
-                                    list.add(parseUserProfileFromDoc(doc))
-                                }
-                                count++
-                                if (count == uids.size) {
-                                    followers.clear()
-                                    followers.addAll(list)
-                                    isLoading = false
-                                }
-                            }
-                            .addOnFailureListener {
-                                count++
-                                if (count == uids.size) {
-                                    followers.clear()
-                                    followers.addAll(list)
-                                    isLoading = false
-                                }
-                            }
+    // Fetch BOTH Room Followers (rooms/{roomId}/followers) AND Individual User Followers (users/{uid}/followers)
+    LaunchedEffect(currentUser.uid, room.id) {
+        isLoading = true
+        val mergedUids = linkedSetOf<String>()
+        var pendingSources = if (room.id.isNotBlank()) 2 else 1
+
+        fun loadProfilesForMergedUids() {
+            val uids = mergedUids.filter { it.isNotBlank() && it != currentUser.uid }
+            if (uids.isEmpty()) {
+                db.collection("users").limit(30).get()
+                    .addOnSuccessListener { usersSnap ->
+                        val list = usersSnap.documents.mapNotNull { parseUserProfileFromDoc(it) }
+                            .filter { it.uid != currentUser.uid }
+                            .sortedByDescending { it.isUserOnline() }
+                        followers.clear()
+                        followers.addAll(list)
+                        isLoading = false
                     }
+                    .addOnFailureListener { isLoading = false }
+            } else {
+                val list = mutableListOf<UserProfile>()
+                var count = 0
+                for (fUid in uids) {
+                    db.collection("users").document(fUid).get()
+                        .addOnSuccessListener { doc ->
+                            if (doc != null && doc.exists()) {
+                                list.add(parseUserProfileFromDoc(doc))
+                            }
+                            count++
+                            if (count == uids.size) {
+                                followers.clear()
+                                followers.addAll(list.distinctBy { it.uid }.sortedByDescending { it.isUserOnline() })
+                                isLoading = false
+                            }
+                        }
+                        .addOnFailureListener {
+                            count++
+                            if (count == uids.size) {
+                                followers.clear()
+                                followers.addAll(list.distinctBy { it.uid }.sortedByDescending { it.isUserOnline() })
+                                isLoading = false
+                            }
+                        }
                 }
             }
-            .addOnFailureListener {
-                isLoading = false
+        }
+
+        fun onSourceComplete() {
+            pendingSources--
+            if (pendingSources <= 0) {
+                loadProfilesForMergedUids()
             }
+        }
+
+        // 1. Personal / Individual Followers
+        db.collection("users").document(currentUser.uid).collection("followers").get()
+            .addOnSuccessListener { snapshot ->
+                snapshot.documents.forEach { d ->
+                    val u = d.getString("uid") ?: d.id
+                    if (u.isNotBlank() && u != currentUser.uid) mergedUids.add(u)
+                }
+                onSourceComplete()
+            }
+            .addOnFailureListener { onSourceComplete() }
+
+        // 2. Room Followers
+        if (room.id.isNotBlank()) {
+            db.collection("rooms").document(room.id).collection("followers").get()
+                .addOnSuccessListener { snapshot ->
+                    snapshot.documents.forEach { d ->
+                        val u = d.getString("uid") ?: d.id
+                        if (u.isNotBlank() && u != currentUser.uid) mergedUids.add(u)
+                    }
+                    onSourceComplete()
+                }
+                .addOnFailureListener { onSourceComplete() }
+        }
     }
 
-    val filteredFollowers = remember(followers, searchQuery) {
+    val filteredFollowers = remember(followers.toList(), searchQuery) {
         val q = searchQuery.trim()
-        if (q.isBlank()) followers
+        if (q.isBlank()) followers.toList()
         else followers.filter {
             it.name.contains(q, ignoreCase = true) ||
             it.userId.contains(q, ignoreCase = true) ||

@@ -80,7 +80,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-const val MAX_MOMENT_REEL_DURATION_MS = 45_000L // Strict 45 seconds maximum for Reels!
+const val MAX_MOMENT_REEL_DURATION_MS = 90_000L // Strict 90 seconds (1.5 min) maximum for Reels!
 
 fun isInstagramMomentVideo(url: String): Boolean {
     val lower = url.lowercase()
@@ -179,7 +179,7 @@ fun InstagramMomentsScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Share your first Reel video (up to 45 seconds)!",
+                            text = "Share your first Reel video (up to 90 seconds)!",
                             color = Color.White.copy(alpha = 0.7f),
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -192,7 +192,7 @@ fun InstagramMomentsScreen(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Create Reel (Max 45s)", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Create Reel (Max 90s)", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -221,7 +221,7 @@ fun InstagramMomentsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("No moments shared yet", color = Color(0xFF151726), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text("Tap + at the top right to share photos or a 45s Reel!", color = Color(0xFF8B90A7), fontSize = 13.sp, textAlign = TextAlign.Center)
+                        Text("Tap + at the top right to share photos or a 90s Reel!", color = Color(0xFF8B90A7), fontSize = 13.sp, textAlign = TextAlign.Center)
                     }
                 }
             } else {

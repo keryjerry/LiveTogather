@@ -184,6 +184,7 @@ object GiftTransactionService {
                             senderName = senderName,
                             senderPhoto = senderPhoto,
                             type = "creator_earning",
+                            senderType = "gift_received",
                             title = "💰 Creator Gift Earning!",
                             message = "$senderName gifted you $quantity x $giftName ($giftEmoji)! You earned ₹${String.format(java.util.Locale.US, "%.2f", earnings)} (${commPercent}% level cut, +$creatorDiamonds 💎).",
                             timestamp = System.currentTimeMillis(),
@@ -192,9 +193,13 @@ object GiftTransactionService {
                             giftId = giftId,
                             giftName = giftName,
                             diamondsReceived = creatorDiamonds,
+                            diamondValue = grossDiamonds,
                             earningsInr = earnings,
                             giftEmoji = giftEmoji,
-                            quantity = quantity
+                            quantity = quantity,
+                            status = "SUCCESS",
+                            deepLinkRoute = "inbox/gift_receipt",
+                            viewTab = "gifts"
                         )
                     )
 
@@ -234,6 +239,7 @@ object GiftTransactionService {
                             senderName = senderName,
                             senderPhoto = senderPhoto,
                             type = "gift_reward",
+                            senderType = "gift_received",
                             title = "🎁 You Have Been Rewarded!",
                             message = "You received $quantity x $giftName from $senderName and got %,d 💎 in your wallet.".format(netDiamonds),
                             timestamp = System.currentTimeMillis(),
@@ -242,9 +248,13 @@ object GiftTransactionService {
                             giftId = giftId,
                             giftName = giftName,
                             diamondsReceived = netDiamonds,
+                            diamondValue = grossDiamonds,
                             earningsInr = 0.0,
                             giftEmoji = giftEmoji,
-                            quantity = quantity
+                            quantity = quantity,
+                            status = "SUCCESS",
+                            deepLinkRoute = "inbox/gift_receipt",
+                            viewTab = "gifts"
                         )
                     )
                 }

@@ -226,8 +226,22 @@ object WelcomeBonusManager {
             val userPrefs = context.getSharedPreferences("livetogather_user_prefs", Context.MODE_PRIVATE)
             userPrefs.edit().putBoolean(PREF_SHOW_WELCOME_DIALOG, true).apply()
 
-            // Send local notification
+            // Send local notification & idempotent Reward Assistant inbox message
             sendWelcomeNotification(context)
+            AutomatedRewardManager.dispatchRewardAssistantMessage(
+                context = context,
+                db = db,
+                uid = uid,
+                rewardId = "welcome_bonus_$uid",
+                title = "Welcome Bonus Credited!",
+                message = "Welcome to LiveTogather! %,d Free Diamonds + 7-Day VIP 1 Frame have been credited to your account.".format(WELCOME_BONUS_DIAMONDS),
+                diamondsCredited = WELCOME_BONUS_DIAMONDS,
+                walletBalanceAfter = initialProfile.diamonds + WELCOME_BONUS_DIAMONDS,
+                rewardItemId = VIP1_FRAME_ID,
+                rewardItemType = "avatar_frame",
+                rewardItemName = "VIP 1 Welcome Frame (7 Days)",
+                rewardDurationHours = 168
+            )
 
             initialProfile.copy(
                 deviceId = deviceId,

@@ -2,7 +2,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
-const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 
 initializeApp();
@@ -423,6 +423,211 @@ exports.deliverPrivateCallCancelPush = onDocumentUpdated(
           ttl: 30 * 1000,
         },
       });
+    }
+  }
+);
+
+function sanitizeDocKey(raw, fallback) {
+  const cleaned = String(raw || "").trim().replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function parseBonusDiamonds(coins, category) {
+  if (!Number.isFinite(coins) || coins <= 0) return 0;
+  if (coins >= 1500000) return 500000;
+  if (coins >= 600000) return 180000;
+  if (coins >= 310000) return 100000;
+  if (coins >= 135000) return 30000;
+  if (coins >= 60000) return 10000;
+  return 0;
+}
+
+/**
+ * Dual-Channel Recharge Notification ("LiveTogather" + "Recharge Assistant").
+ * Triggered ONLY when payment_requests/{reqId} transitions to an approved/verified state.
+ * Idempotent via deterministic document IDs keyed by orderId / utrNumber / reqId.
+ */
+exports.onPaymentApprovedDispatchRechargeReceipts = onDocumentWritten(
+  { document: "payment_requests/{reqId}", region: "us-central1", retry: true },
+  async (event) => {
+    const before = event.data?.before?.data() || null;
+    const after = event.data?.after?.data() || null;
+    if (!after) return;
+
+    const afterStatus = String(after.status || "").toUpperCase();
+    const beforeStatus = String(before?.status || "").toUpperCase();
+    const isNowApproved = afterStatus === "APPROVED" || afterStatus === "SUCCESS";
+    const wasAlreadyApproved = beforeStatus === "APPROVED" || beforeStatus === "SUCCESS";
+    if (!isNowApproved || wasAlreadyApproved) return;
+
+    const uid = String(after.userId || "").trim();
+    if (!uid) return;
+
+    const reqId = event.params.reqId;
+    const orderId = String(after.orderId || after.utrNumber || reqId).trim();
+    const txKey = sanitizeDocKey(orderId || reqId, reqId);
+    const officialMsgId = `recharge_official_${txKey}`;
+    const assistantMsgId = `recharge_assistant_${txKey}`;
+
+    const userRef = db.collection("users").doc(uid);
+    const officialRef = userRef.collection("notifications").doc(officialMsgId);
+    const assistantRef = userRef.collection("notifications").doc(assistantMsgId);
+
+    const diamondsCredited = Number(after.coinsRequested || after.diamonds || 0) || 0;
+    const bonusDiamonds = Number(after.bonusDiamonds ?? parseBonusDiamonds(diamondsCredited, after.category)) || 0;
+    const amountPaid = String(after.amountPaid || "Google Play").trim();
+    const currency = String(after.currency || "INR").trim();
+    const category = String(after.category || "Diamond Recharge").trim();
+    const timestamp = Date.now();
+
+    await db.runTransaction(async (tx) => {
+      const existingOfficial = await tx.get(officialRef);
+      if (existingOfficial.exists) {
+        return; // Idempotent: already dispatched for this transaction/order
+      }
+
+      const userSnap = await tx.get(userRef);
+      const walletBalanceAfter = Number(userSnap.get("diamonds") ?? userSnap.get("coins") ?? 0) || 0;
+
+      const diamondsLabel = diamondsCredited > 0
+        ? `${diamondsCredited.toLocaleString("en-US")} Diamonds`
+        : category;
+      const bonusNote = bonusDiamonds > 0
+        ? ` (includes ${bonusDiamonds.toLocaleString("en-US")} bonus Diamonds)`
+        : "";
+
+      const basePayload = {
+        targetUserId: uid,
+        senderId: "system_livetogather",
+        senderPhoto: "",
+        timestamp,
+        isRead: false,
+        roomId: "",
+        giftId: "",
+        giftName: "",
+        diamondsReceived: diamondsCredited,
+        earningsInr: 0,
+        transactionId: reqId,
+        orderId,
+        amountPaid,
+        currency,
+        diamondsCredited,
+        bonusDiamonds,
+        walletBalanceAfter,
+        status: "SUCCESS",
+        deepLinkRoute: "inbox/recharge_receipt",
+        viewTab: "recharge",
+      };
+
+      tx.set(officialRef, {
+        ...basePayload,
+        id: officialMsgId,
+        senderName: "LiveTogather",
+        senderType: "official",
+        type: "recharge_official",
+        title: "LiveTogather Recharge Successful",
+        message: `Your recharge of ${amountPaid} is complete! ${diamondsLabel}${bonusNote} credited. Current wallet balance: ${walletBalanceAfter.toLocaleString("en-US")} Diamonds.`,
+      });
+
+      tx.set(assistantRef, {
+        ...basePayload,
+        id: assistantMsgId,
+        senderName: "Recharge Assistant",
+        senderType: "recharge_assistant",
+        type: "recharge_assistant",
+        title: "Recharge Assistant: Payment Confirmed",
+        message: `Payment ${amountPaid} (${currency}) verified for Order ${orderId}. Credited: ${diamondsLabel}${bonusNote}. Tap View for full receipt.`,
+      });
+    });
+  }
+);
+
+/**
+ * Unified, idempotent FCM Push Dispatcher for user Inbox notifications
+ * (Recharge Official, Recharge Assistant, Reward Assistant, and Client-Dispatched Gift Receipts).
+ * Deduplicated via users/{uid}/push_receipts/{msgId} so retries never double-push.
+ */
+exports.deliverInboxNotificationPush = onDocumentCreated(
+  { document: "users/{uid}/notifications/{msgId}", region: "us-central1", retry: true },
+  async (event) => {
+    const uid = event.params.uid;
+    const msgId = event.params.msgId;
+    const data = event.data?.data();
+    if (!uid || !msgId || !data) return;
+
+    const notifType = String(data.type || "").toLowerCase();
+    // GIFT_RECEIVED from sendLiveGift already dispatches via push_outbox -> deliverGiftPush
+    const supportedTypes = new Set([
+      "recharge_official",
+      "recharge_assistant",
+      "reward_assistant",
+      "assistant_reward",
+      "gift_reward",
+      "creator_earning",
+      "level_up",
+    ]);
+    if (!supportedTypes.has(notifType)) return;
+
+    const receiptRef = db.collection("users").doc(uid).collection("push_receipts").doc(msgId);
+    const shouldSend = await db.runTransaction(async (tx) => {
+      const existing = await tx.get(receiptRef);
+      if (existing.exists) return false;
+      tx.set(receiptRef, {
+        msgId,
+        type: notifType,
+        dispatchedAt: Date.now(),
+      });
+      return true;
+    });
+    if (!shouldSend) return;
+
+    const userSnap = await db.collection("users").doc(uid).get();
+    const token = userSnap.get("fcmToken");
+    if (typeof token !== "string" || token.length === 0) {
+      logger.warn("Inbox push skipped: user has no FCM token.", { uid, msgId, notifType });
+      return;
+    }
+
+    const viewTab = String(
+      data.viewTab ||
+      (notifType.startsWith("recharge_")
+        ? "recharge"
+        : (notifType === "gift_reward" || notifType === "creator_earning")
+          ? "gifts"
+          : "rewards")
+    );
+    const deepLinkRoute = String(data.deepLinkRoute || `inbox/${viewTab}`);
+    const senderType = String(data.senderType || notifType);
+
+    try {
+      await getMessaging().send({
+        token,
+        data: {
+          type: notifType.toUpperCase(),
+          msgId,
+          senderType,
+          title: String(data.title || "LiveTogather Notification"),
+          body: String(data.message || "Tap to view details in your LiveTogather Inbox."),
+          deepLinkRoute,
+          viewTab,
+          transactionId: String(data.transactionId || ""),
+          orderId: String(data.orderId || ""),
+          giftId: String(data.giftId || ""),
+          roomId: String(data.roomId || ""),
+        },
+        android: {
+          priority: "high",
+          ttl: 60 * 60 * 1000,
+        },
+      });
+    } catch (error) {
+      logger.error("Failed to deliver inbox push notification.", { uid, msgId, notifType, error });
+      // Do not rethrow on permanent token errors (unregistered/invalid token)
+      const code = error?.code || "";
+      if (code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token") {
+        return;
+      }
+      throw error;
     }
   }
 );

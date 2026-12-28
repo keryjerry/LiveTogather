@@ -29,6 +29,70 @@ object AutomatedRewardManager {
      * - 30 minutes (1800s): 2 Free Diamonds
      * - 60 minutes (3600s): 5 Free Diamonds
      */
+    /**
+     * Dispatches an idempotent Reward Assistant inbox message + clickable system alert.
+     * Uses deterministic docId so retries never create duplicate inbox cards or double push alerts.
+     */
+    fun dispatchRewardAssistantMessage(
+        context: Context,
+        db: FirebaseFirestore,
+        uid: String,
+        rewardId: String,
+        title: String,
+        message: String,
+        diamondsCredited: Long = 0L,
+        walletBalanceAfter: Long = 0L,
+        rewardItemId: String = "",
+        rewardItemType: String = "",
+        rewardItemName: String = "",
+        rewardDurationHours: Int = 0
+    ) {
+        if (uid.isBlank() || rewardId.isBlank()) return
+        val safeDocId = "reward_assistant_${rewardId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(72)}"
+        val notifRef = db.collection("users").document(uid)
+            .collection("notifications").document(safeDocId)
+
+        notifRef.get().addOnSuccessListener { existing ->
+            if (existing != null && existing.exists()) return@addOnSuccessListener
+            val now = System.currentTimeMillis()
+            val notif = NotificationItem(
+                id = safeDocId,
+                targetUserId = uid,
+                senderId = "system_livetogather",
+                senderName = "Reward Assistant",
+                senderPhoto = "",
+                type = "reward_assistant",
+                senderType = "reward_assistant",
+                title = title,
+                message = message,
+                timestamp = now,
+                isRead = false,
+                diamondsReceived = diamondsCredited,
+                diamondsCredited = diamondsCredited,
+                walletBalanceAfter = walletBalanceAfter,
+                rewardItemId = rewardItemId,
+                rewardItemType = rewardItemType,
+                rewardItemName = rewardItemName,
+                rewardDurationHours = rewardDurationHours,
+                rewardClaimed = rewardItemId.isNotBlank(),
+                status = "SUCCESS",
+                deepLinkRoute = "inbox/reward_detail",
+                viewTab = "rewards"
+            )
+            notifRef.set(notif, com.google.firebase.firestore.SetOptions.merge())
+            AppNotificationHelper.showSystemNotification(
+                context = context,
+                title = "Reward Assistant • $title",
+                message = message,
+                openInbox = true,
+                msgId = safeDocId,
+                viewTab = "rewards",
+                deepLinkRoute = "inbox/reward_detail",
+                isRewardAlert = true
+            )
+        }
+    }
+
     fun checkRoomTimeRewards(
         context: Context,
         profile: UserProfile,
@@ -46,6 +110,16 @@ object AutomatedRewardManager {
             db.collection("users").document(uid).update("diamonds", FieldValue.increment(2L))
             onUpdateProfile(profile.copy(diamonds = newDiamonds))
             Toast.makeText(context, "🎉 30 Mins Room Time Reward: +2 Diamonds Claimed! 💎", Toast.LENGTH_LONG).show()
+            dispatchRewardAssistantMessage(
+                context = context,
+                db = db,
+                uid = uid,
+                rewardId = "room_time_30m_$uid",
+                title = "30 Mins Room Time Reward",
+                message = "You earned +2 Diamonds for spending 30 minutes in live rooms! Wallet balance: %,d 💎.".format(newDiamonds),
+                diamondsCredited = 2L,
+                walletBalanceAfter = newDiamonds
+            )
         }
 
         val key60m = "claimed_room_reward_60m_$uid"
@@ -55,6 +129,16 @@ object AutomatedRewardManager {
             db.collection("users").document(uid).update("diamonds", FieldValue.increment(5L))
             onUpdateProfile(profile.copy(diamonds = newDiamonds))
             Toast.makeText(context, "🎉 1 Hour Room Time Reward: +5 Diamonds Claimed! 💎", Toast.LENGTH_LONG).show()
+            dispatchRewardAssistantMessage(
+                context = context,
+                db = db,
+                uid = uid,
+                rewardId = "room_time_60m_$uid",
+                title = "1 Hour Room Time Reward",
+                message = "You earned +5 Diamonds for spending 1 hour in live rooms! Wallet balance: %,d 💎.".format(newDiamonds),
+                diamondsCredited = 5L,
+                walletBalanceAfter = newDiamonds
+            )
         }
     }
 
@@ -113,6 +197,18 @@ object AutomatedRewardManager {
             )
             onUpdateProfile(updated)
             Toast.makeText(context, "🎁 Diamond Spender Reward: 24h 3D Mic Effect Unlocked & Equipped! 🎙️✨", Toast.LENGTH_LONG).show()
+            dispatchRewardAssistantMessage(
+                context = context,
+                db = db,
+                uid = uid,
+                rewardId = "spend_milestone_4_$uid",
+                title = "Diamond Spender Milestone Reward",
+                message = "24-hour 3D Mic Effect unlocked and equipped for reaching the Diamond Spender milestone!",
+                rewardItemId = randomEffect,
+                rewardItemType = "mic_effect",
+                rewardItemName = "3D Mic Effect (24h)",
+                rewardDurationHours = 24
+            )
         }
     }
 
@@ -149,6 +245,18 @@ object AutomatedRewardManager {
             prefs.edit().putString("profile_active_frame", starterFrame).apply()
             onUpdateProfile(profile.copy(ownedFrames = newOwned, activeFrame = starterFrame, frameExpiries = newExpiries))
             Toast.makeText(context, "🎁 3-Recharge Milestone: Starter Frame Unlocked for 24 Hours! 🖼️✨", Toast.LENGTH_LONG).show()
+            dispatchRewardAssistantMessage(
+                context = context,
+                db = db,
+                uid = uid,
+                rewardId = "recharge_milestone_3_$uid",
+                title = "3-Recharge Bonus Reward",
+                message = "Starter 3D Profile Frame unlocked for 24 hours as your 3-recharge milestone reward!",
+                rewardItemId = starterFrame,
+                rewardItemType = "avatar_frame",
+                rewardItemName = "Rose Gold Romance Frame (24h)",
+                rewardDurationHours = 24
+            )
         }
 
         val keyRecharge5 = "claimed_recharge_reward_5_room_2h_$uid"
@@ -169,6 +277,18 @@ object AutomatedRewardManager {
             prefs.edit().putString("profile_active_frame", starterFrame).apply()
             onUpdateProfile(profile.copy(ownedFrames = newOwned, activeFrame = starterFrame, frameExpiries = newExpiries))
             Toast.makeText(context, "🎁 Loyal Member Milestone: Starter Frame Unlocked for 10 Days! 🌟🖼️", Toast.LENGTH_LONG).show()
+            dispatchRewardAssistantMessage(
+                context = context,
+                db = db,
+                uid = uid,
+                rewardId = "recharge_milestone_5_room_2h_$uid",
+                title = "Loyal Member 10-Day Reward",
+                message = "Cyber Neon 3D Profile Frame unlocked for 10 days for 5 recharges + 2h room time!",
+                rewardItemId = starterFrame,
+                rewardItemType = "avatar_frame",
+                rewardItemName = "Cyber Neon Frame (10 Days)",
+                rewardDurationHours = 240
+            )
         }
     }
 
