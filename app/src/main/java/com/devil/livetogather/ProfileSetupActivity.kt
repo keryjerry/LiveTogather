@@ -811,6 +811,7 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                             "ownedFrames" to profile.ownedFrames,
                             "vipTrialStartDate" to profile.vipTrialStartDate,
                             "vipTrialExpiryDate" to profile.vipTrialExpiryDate,
+                            "createdAt" to System.currentTimeMillis(),
                             "hasClaimedWelcomeBonus" to profile.hasClaimedWelcomeBonus,
                             "signupIpAddress" to profile.signupIpAddress
                         )
@@ -844,7 +845,8 @@ fun ProfileSetupScreen(onComplete: () -> Unit) {
                                     "voiceIntroUrl" to profile.voiceIntroUrl,
                                     "voiceIntroDuration" to profile.voiceIntroDuration,
                                     "voicePrivacy" to profile.voicePrivacy,
-                                    "isVoicePrivate" to profile.isVoicePrivate
+                                    "isVoicePrivate" to profile.isVoicePrivate,
+                                    "createdAt" to System.currentTimeMillis()
                                 )
                                 db.collection("users").document(effectiveUid)
                                     .set(minimalSafeMap, SetOptions.merge())

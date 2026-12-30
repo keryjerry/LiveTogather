@@ -2,6 +2,7 @@ package com.devil.livetogather.agora
 
 import android.content.Context
 import android.util.Log
+import com.google.firebase.functions.FirebaseFunctions
 import io.agora.rtc2.ChannelMediaOptions
 import io.agora.rtc2.Constants
 import io.agora.rtc2.IRtcEngineEventHandler
@@ -12,7 +13,6 @@ object AgoraVoiceManager {
     private const val TAG = "AgoraVoiceManager"
 
     const val AGORA_APP_ID = "740cdcaef70f4dd7b121f44a47d6d461"
-    const val AGORA_PRIMARY_CERTIFICATE = "0a70ee3143aa47c7aeb3c1148574e079"
 
     private const val TOKEN_EXPIRATION_SECONDS = 86400
 
@@ -122,17 +122,6 @@ object AgoraVoiceManager {
         }
 
         try {
-            val tokenBuilder = RtcTokenBuilder2()
-            val token = tokenBuilder.buildTokenWithUid(
-                AGORA_APP_ID,
-                AGORA_PRIMARY_CERTIFICATE,
-                roomId,
-                uid,
-                RtcTokenBuilder2.Role.ROLE_PUBLISHER,
-                TOKEN_EXPIRATION_SECONDS,
-                TOKEN_EXPIRATION_SECONDS
-            )
-
             engine.setChannelProfile(Constants.CHANNEL_PROFILE_LIVE_BROADCASTING)
             engine.setAudioProfile(Constants.AUDIO_PROFILE_DEFAULT, Constants.AUDIO_SCENARIO_GAME_STREAMING)
             engine.enableAudio()
@@ -146,11 +135,30 @@ object AgoraVoiceManager {
                 publishMicrophoneTrack = !startMuted
             }
 
-            val result = engine.joinChannel(token, roomId, uid, mediaOptions)
-            Log.d(TAG, "joinChannel result for room '$roomId' with uid $uid: $result")
             currentChannel = roomId
-
-            muteLocalAudio(startMuted)
+            val payload = hashMapOf(
+                "channelName" to roomId,
+                "uid" to uid
+            )
+            FirebaseFunctions.getInstance("us-central1")
+                .getHttpsCallable("generateAgoraToken")
+                .call(payload)
+                .addOnSuccessListener { taskResult ->
+                    if (currentChannel != roomId) return@addOnSuccessListener
+                    val data = taskResult.getData() as? Map<*, *>
+                    val token = data?.get("token") as? String ?: ""
+                    if (token.isBlank()) {
+                        Log.e(TAG, "Empty Agora token returned from Cloud Function for room '$roomId'")
+                        return@addOnSuccessListener
+                    }
+                    val result = engine.joinChannel(token, roomId, uid, mediaOptions)
+                    Log.d(TAG, "joinChannel result for room '$roomId' with uid $uid: $result")
+                    muteLocalAudio(startMuted)
+                }
+                .addOnFailureListener { e ->
+                    Log.e(TAG, "Failed to fetch secure Agora token for room '$roomId': ${e.message}", e)
+                    if (currentChannel == roomId) currentChannel = null
+                }
         } catch (e: Exception) {
             Log.e(TAG, "Error joining Agora room '$roomId': ${e.message}", e)
         }

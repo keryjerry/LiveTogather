@@ -52,7 +52,7 @@ import java.util.UUID
 object WelcomeBonusManager {
 
     const val WELCOME_BONUS_DIAMONDS = 1_000L // 1,000 Diamonds
-    const val VIP_TRIAL_DURATION_MS = 3L * 24 * 60 * 60 * 1000L // Strictly 3 Days (72 Hours)
+    const val VIP_TRIAL_DURATION_MS = 24L * 60 * 60 * 1000L // Strictly 24 Hours (1 Day)
     const val VIP1_FRAME_ID = "vip_suite_frame_1"
     const val PREF_SHOW_WELCOME_DIALOG = "show_welcome_bonus_dialog"
     const val NOTIFICATION_CHANNEL_ID = "welcome_bonus_channel"
@@ -281,7 +281,7 @@ object WelcomeBonusManager {
             val prefs = context.getSharedPreferences("livetogather_user_prefs", Context.MODE_PRIVATE)
             saveProfileToPrefs(prefs, updatedProfile)
 
-            // Persist to Firestore asynchronously
+            // Persist to Firestore asynchronously & notify user to subscribe to VIP Membership
             try {
                 if (profile.uid.isNotBlank()) {
                     val db = FirebaseFirestore.getInstance()
@@ -292,6 +292,56 @@ object WelcomeBonusManager {
                                 "ownedFrames" to updatedProfile.ownedFrames
                             )
                         )
+                    val expiryNotifKey = "vip_trial_expiry_notified_${profile.uid}"
+                    if (!prefs.getBoolean(expiryNotifKey, false)) {
+                        prefs.edit().putBoolean(expiryNotifKey, true).apply()
+                        val notifId = "vip_trial_expired_${profile.uid}"
+                        val nowMs = System.currentTimeMillis()
+                        val expiryMsg = "Your 24-hour VIP 1 membership has expired! Please recharge to grab your VIP membership again and unlock your exclusive VIP badge & frame."
+                        db.collection("users").document(profile.uid)
+                            .collection("notifications").document(notifId)
+                            .set(
+                                mapOf(
+                                    "id" to notifId,
+                                    "targetUserId" to profile.uid,
+                                    "senderId" to "livetogather_official",
+                                    "senderName" to "LiveTogather Official",
+                                    "type" to "vip_subscription_reminder",
+                                    "title" to "👑 LiveTogather Official — VIP Expired",
+                                    "message" to expiryMsg,
+                                    "timestamp" to nowMs,
+                                    "isRead" to false
+                                )
+                            )
+                        // Also deliver to Official Inbox chat thread
+                        val officialMatchId = "official_livetogather_${profile.uid}"
+                        db.collection("matches").document(officialMatchId)
+                            .set(
+                                mapOf(
+                                    "id" to officialMatchId,
+                                    "users" to listOf("livetogather_official", profile.uid),
+                                    "partnerName" to "LiveTogather Official",
+                                    "lastMessage" to "👑 $expiryMsg",
+                                    "lastMessageTime" to nowMs,
+                                    "lastSenderId" to "livetogather_official",
+                                    "isUnlocked" to true
+                                ),
+                                SetOptions.merge()
+                            )
+                        db.collection("matches").document(officialMatchId)
+                            .collection("messages").document(notifId)
+                            .set(
+                                mapOf(
+                                    "id" to notifId,
+                                    "senderId" to "livetogather_official",
+                                    "senderName" to "LiveTogather Official",
+                                    "text" to "👑 $expiryMsg",
+                                    "type" to "official_vip_notice",
+                                    "timestamp" to nowMs,
+                                    "isRead" to false
+                                )
+                            )
+                    }
                 }
             } catch (e: Exception) {
                 // Silently ignore

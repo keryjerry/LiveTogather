@@ -20,7 +20,7 @@ class ExampleUnitTest {
         val tokenBuilder = com.devil.livetogather.agora.RtcTokenBuilder2()
         val token = tokenBuilder.buildTokenWithUid(
             com.devil.livetogather.agora.AgoraVoiceManager.AGORA_APP_ID,
-            com.devil.livetogather.agora.AgoraVoiceManager.AGORA_PRIMARY_CERTIFICATE,
+            "00000000000000000000000000000000",
             "123456",
             654321,
             com.devil.livetogather.agora.RtcTokenBuilder2.Role.ROLE_PUBLISHER,

@@ -1,8 +1,7 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // Voice verification audio clips: any signed-in user can listen (respecting app privacy UI),
-    // and only the owner can upload/update their own voice verification file (max 10 MB).
+    // Voice verification audio clips: owner-only write (max 10 MB)
     match /voice_verifications/{userId}/{allPaths=**} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
@@ -10,37 +9,59 @@ service firebase.storage {
                    && request.resource.size < 10 * 1024 * 1024;
     }
 
-    // Chat media attachments inside matches
+    // Payment Helpline / Support chat screenshots: owner-only write (images, max 10 MB)
+    match /support_chats/{userId}/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+                   && request.auth.uid == userId
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+    }
+
+    // User report evidence screenshots: authenticated users can upload images (max 10 MB)
+    match /reports/{reportId}/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.size < 10 * 1024 * 1024
+                    && request.resource.contentType.matches('image/.*');
+      allow update, delete: if false;
+    }
+
+    // Chat media attachments inside matches (max 25 MB)
     match /matches/{matchId}/messages/{allPaths=**} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 25 * 1024 * 1024;
+      allow create: if request.auth != null
+                    && request.resource.size < 25 * 1024 * 1024;
+      allow update, delete: if false;
     }
 
-    // Moments media (images/videos) and general image uploads
+    // Moments media (images/videos, max 150 MB)
     match /moments/{allPaths=**} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 150 * 1024 * 1024;
+      allow create: if request.auth != null
+                    && request.resource.size < 150 * 1024 * 1024;
+      allow update, delete: if false;
     }
 
+    // General uploads (max 10 MB)
     match /general/{allPaths=**} {
       allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 10 * 1024 * 1024;
+      allow create: if request.auth != null
+                    && request.resource.size < 10 * 1024 * 1024;
+      allow update, delete: if false;
     }
 
+    // User profile photos (max 10 MB)
     match /profiles/{allPaths=**} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
-                   && request.resource.size < 10 * 1024 * 1024;
+                   && request.resource.size < 10 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
     }
 
-    // Fallback for any other authenticated app media path
+    // Default deny for all unlisted paths (prevents arbitrary bucket writes)
     match /{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null
-                   && request.resource.size < 25 * 1024 * 1024;
+      allow read, write: if false;
     }
   }
 }

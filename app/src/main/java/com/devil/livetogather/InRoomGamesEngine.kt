@@ -132,6 +132,7 @@ fun InRoomGameArenaOverlay(
     var carromP2Score by remember { mutableIntStateOf(0) }
     var carromWebView by remember { mutableStateOf<WebView?>(null) }
     var ludoWebView by remember { mutableStateOf<WebView?>(null) }
+    var isCarromPracticeMode by remember(gameState.gameType, roomId) { mutableStateOf(false) }
 
     // 100% Real-Time Firestore Profile Resolution (Zero dummy/fake profiles!)
     val fetchedProfiles = remember { mutableStateMapOf<String, UserProfile>() }
@@ -170,7 +171,7 @@ fun InRoomGameArenaOverlay(
         // -------------------------------------------------------------
         val maxPlayers = if (gameState.maxPlayers in listOf(2, 4)) gameState.maxPlayers else 2
         val participants = gameState.participants
-        val isGameWaiting = gameState.gameStage != "PLAYING"
+        val isGameWaiting = !isCarromPracticeMode && gameState.gameStage != "PLAYING"
         val betDiamonds = (gameState.playerScores["betDiamonds"] ?: 0).toLong()
 
         val isUserInGame = participants.contains(currentUser.uid) || gameState.startedBy == currentUser.uid
@@ -278,7 +279,8 @@ fun InRoomGameArenaOverlay(
                         Text("🎯", fontSize = 16.sp)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (maxPlayers == 4) "Carrom Pro Club (4P)" else "Carrom Pro Club (1 vs 1)",
+                            text = if (isCarromPracticeMode) "Carrom • Practice"
+                            else if (maxPlayers == 4) "Carrom Pro Club (4P)" else "Carrom Pro Club (1 vs 1)",
                             color = Color(0xFFFFD700),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.ExtraBold
@@ -292,7 +294,7 @@ fun InRoomGameArenaOverlay(
                                 .padding(horizontal = 6.dp, vertical = 1.5.dp)
                         ) {
                             Text(
-                                text = if (isGameWaiting) "Lobby (${participants.size}/$maxPlayers)" else "LIVE",
+                                text = if (isCarromPracticeMode) "PRACTICE" else if (isGameWaiting) "Lobby (${participants.size}/$maxPlayers)" else "LIVE",
                                 color = if (isGameWaiting) Color(0xFFFDE047) else Color(0xFF34D399),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
@@ -426,6 +428,7 @@ fun InRoomGameArenaOverlay(
                             allProfiles = allProfiles,
                             liveComments = liveComments,
                             isSoundOn = isSoundOn,
+                            isPracticeMode = isCarromPracticeMode,
                             onWebViewReady = { webView -> carromWebView = webView },
                             onGameStateChange = { turn, p1, p2 ->
                                 carromTurn = turn
@@ -565,6 +568,17 @@ fun InRoomGameArenaOverlay(
                                             fontSize = 11.sp,
                                             textAlign = TextAlign.Center
                                         )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            isCarromPracticeMode = true
+                                            Toast.makeText(context, "🎯 Practice Mode Started!", Toast.LENGTH_SHORT).show()
+                                        },
+                                        border = BorderStroke(1.2.dp, Color(0xFFFFD700).copy(alpha = 0.85f)),
+                                        shape = RoundedCornerShape(20.dp)
+                                    ) {
+                                        Text("🎯 Practice Mode (Solo)", fontWeight = FontWeight.Bold, color = Color(0xFFFFD700), fontSize = 12.sp)
                                     }
                                 } else {
                                     Text(
@@ -924,6 +938,7 @@ fun LudoGameArena(
     allProfiles: List<UserProfile>,
     resolvedProfiles: Map<String, UserProfile> = emptyMap(),
     isSoundOn: Boolean = true,
+    isPracticeMode: Boolean = false,
     onWebViewReady: (WebView) -> Unit = {},
     onTimerTick: (Int) -> Unit = {}
 ) {
@@ -1400,6 +1415,7 @@ fun CarromGameArena(
     allProfiles: List<UserProfile>,
     liveComments: List<LiveRoomComment> = emptyList(),
     isSoundOn: Boolean = true,
+    isPracticeMode: Boolean = false,
     onWebViewReady: (WebView) -> Unit = {},
     onGameStateChange: (turn: String, p1Score: Int, p2Score: Int) -> Unit = { _, _, _ -> }
 ) {
@@ -1461,7 +1477,7 @@ fun CarromGameArena(
     val isMyTurn = (gameState.gameStage == "PLAYING" || gameState.gameStage == "ACTIVE") && (currentTurnUserUid == currentUser.uid)
     LaunchedEffect(isMyTurn, currentTurnUserUid, gameState.gameStage, gameState.currentTurnIndex, mySeatIdx, maxPlayers) {
         val turnName = if (gameState.currentTurnIndex % 2 == 0) "p1" else "p2"
-        activeWebView?.evaluateJavascript("window.setPlayerControl($isMyTurn, '$turnName', $activeSeatIdx, $mySeatIdx, $maxPlayers);", null)
+        activeWebView?.evaluateJavascript("window.setPlayerControl(${isPracticeMode || isMyTurn}, '$turnName', $activeSeatIdx, $mySeatIdx, $maxPlayers);", null)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1492,7 +1508,7 @@ fun CarromGameArena(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 val turnName = if (gameState.currentTurnIndex % 2 == 0) "p1" else "p2"
-                                view?.evaluateJavascript("window.setCarromSound($currentSoundOn); window.setPlayerControl($isMyTurn, '$turnName', $activeSeatIdx, $mySeatIdx, $maxPlayers);", null)
+                                view?.evaluateJavascript("window.setCarromSound($currentSoundOn); window.setPlayerControl(${isPracticeMode || isMyTurn}, '$turnName', $activeSeatIdx, $mySeatIdx, $maxPlayers);", null)
                                 if (gameState.coinsStateJson.isNotBlank()) {
                                     val safeCoins = JSONObject.quote(gameState.coinsStateJson)
                                     view?.evaluateJavascript("window.syncCoinsState($safeCoins, '$turnName', $activeSeatIdx);", null)

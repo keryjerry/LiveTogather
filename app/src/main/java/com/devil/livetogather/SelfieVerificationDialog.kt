@@ -111,6 +111,9 @@ fun SelfieVerificationDialog(
     val currentStatus = currentUser.verificationStatus.ifBlank { "unverified" }
     val isAlreadyVerified = currentStatus.equals("verified", ignoreCase = true)
     val isPending = currentStatus.equals("pending", ignoreCase = true)
+    val isDeclined = currentStatus.equals("declined", ignoreCase = true)
+    var retryAfterDecline by remember { mutableStateOf(false) }
+    val showDeclinedNotice = isDeclined && !retryAfterDecline
 
     // Infinite transition for animated scanning border
     val infiniteTransition = rememberInfiniteTransition(label = "RadarScan")
@@ -125,8 +128,8 @@ fun SelfieVerificationDialog(
     )
 
     // Auto-verify countdown timer when camera is active and permission granted
-    LaunchedEffect(hasCameraPermission, capturedBitmap) {
-        if (hasCameraPermission && capturedBitmap == null && !isAlreadyVerified && !isPending) {
+    LaunchedEffect(hasCameraPermission, capturedBitmap, showDeclinedNotice) {
+        if (hasCameraPermission && capturedBitmap == null && !isAlreadyVerified && !isPending && !showDeclinedNotice) {
             delay(1500) // Allow user 1.5s to see their face aligned in the circle
             isAutoVerifying = true
             for (i in 3 downTo 1) {
@@ -289,6 +292,82 @@ fun SelfieVerificationDialog(
                                     modifier = Modifier.fillMaxWidth().height(46.dp)
                                 ) {
                                     Text("Done", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // 2B. DECLINED STATE — RE-VERIFY POPUP WITH CLEAR PHOTO TIPS
+                    showDeclinedNotice -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFF4C0519).copy(alpha = 0.55f),
+                            border = BorderStroke(1.5.dp, Color(0xFFF43F5E))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(68.dp),
+                                    shape = CircleShape,
+                                    color = Color(0xFFF43F5E)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.CameraAlt,
+                                            contentDescription = "Re-verify Selfie",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "Re-verify Required",
+                                    color = Color(0xFFFDA4AF),
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Your previous selfie was declined. Please retake a clear photo in a well-lit area with no blur so we can verify your profile.",
+                                    color = Color(0xFFFFE4E6),
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 18.sp
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.Black.copy(alpha = 0.28f))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("💡 Stand in a good light area", color = Color(0xFFFDE68A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("📷 Take a clear photo — no blur", color = Color(0xFFBAE6FD), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("🙂 Keep your full face visible", color = Color(0xFFA7F3D0), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Spacer(modifier = Modifier.height(18.dp))
+                                Button(
+                                    onClick = { retryAfterDecline = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                                ) {
+                                    Text("📸 Retake & Re-verify Now", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFF43F5E).copy(alpha = 0.7f))
+                                ) {
+                                    Text("Close", color = Color(0xFFFDA4AF), fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }

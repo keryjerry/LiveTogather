@@ -3692,7 +3692,10 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
             }
         }
 
-        DisposableEffect(currentUserId) {
+        var missedCallPopupSession by remember { mutableStateOf<PrivateCallSession?>(null) }
+        val seenMissedCallIds = remember { mutableStateListOf<String>() }
+
+        DisposableEffect(currentUserId, currentUser.blockedUserIds) {
             if (currentUserId.isBlank()) return@DisposableEffect onDispose {}
             val reg = db.collection("private_calls")
                 .whereEqualTo("receiverUid", currentUserId)
@@ -3701,13 +3704,71 @@ fun LiveTogatherApp(initialRoomId: String? = null, initialChatUserId: String? = 
                     val ringing = snap?.documents
                         ?.mapNotNull { PrivateCallRepository.parseCallSession(it) }
                         ?.maxByOrNull { it.createdAt }
+                    if (ringing != null && currentUser.blockedUserIds.contains(ringing.callerUid)) {
+                        // Silently auto-decline any call from a blocked user
+                        PrivateCallRepository.updateCallStatus(db, ringing.callId, "declined")
+                        incomingPrivateCallSession = null
+                        return@addSnapshotListener
+                    }
                     incomingPrivateCallSession = if (ringing != null && activeGlobalPrivateCallSession?.callId != ringing.callId) {
                         ringing
                     } else {
                         null
                     }
                 }
-            onDispose { reg.remove() }
+            val missedReg = db.collection("private_calls")
+                .whereEqualTo("receiverUid", currentUserId)
+                .whereEqualTo("status", "missed")
+                .addSnapshotListener { snap, _ ->
+                    val recentCutoff = System.currentTimeMillis() - 5 * 60 * 1000L
+                    val latestMissed = snap?.documents
+                        ?.mapNotNull { PrivateCallRepository.parseCallSession(it) }
+                        ?.filter {
+                            it.updatedAt >= recentCutoff &&
+                                !currentUser.blockedUserIds.contains(it.callerUid) &&
+                                !seenMissedCallIds.contains(it.callId)
+                        }
+                        ?.maxByOrNull { it.updatedAt }
+                    if (latestMissed != null) {
+                        seenMissedCallIds.add(latestMissed.callId)
+                        missedCallPopupSession = latestMissed
+                    }
+                }
+            onDispose {
+                reg.remove()
+                missedReg.remove()
+            }
+        }
+
+        if (missedCallPopupSession != null && incomingPrivateCallSession == null && activeGlobalPrivateCallSession == null) {
+            val missed = missedCallPopupSession!!
+            AlertDialog(
+                onDismissRequest = { missedCallPopupSession = null },
+                containerColor = Color(0xFF1A1226),
+                title = {
+                    Text(
+                        text = "📵 Missed Voice Call",
+                        color = Color(0xFFFDA4AF),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                },
+                text = {
+                    Text(
+                        text = "You missed a call from ${missed.callerName.ifBlank { "User" }}. You can see it in your chat inbox.",
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { missedCallPopupSession = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED))
+                    ) {
+                        Text("OK", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
 
         if (incomingPrivateCallSession != null && activeGlobalPrivateCallSession == null) {
@@ -6594,14 +6655,64 @@ fun ProfileScreenContent(
 
                                         Spacer(modifier = Modifier.height(6.dp))
 
-                                        // Liveness Selfie Verification Badge ("Verify Yourself" / "Verified User")
+                                        // Liveness Selfie Verification Badge ("Verify Yourself" / "Verified User" / "Re-verify Selfie")
                                         val isVerified = currentUser.isVerifiedUser
                                         val isPendingVerification = currentUser.verificationStatus.equals("pending", ignoreCase = true)
+                                        val isDeclinedVerification = currentUser.verificationStatus.equals("declined", ignoreCase = true)
+                                        var showDeclinedReverifyPopup by remember(currentUser.uid) { mutableStateOf(false) }
+                                        var declinedPopupShownOnce by remember(currentUser.uid) { mutableStateOf(false) }
+
+                                        LaunchedEffect(isDeclinedVerification) {
+                                            if (isDeclinedVerification && !declinedPopupShownOnce) {
+                                                declinedPopupShownOnce = true
+                                                showDeclinedReverifyPopup = true
+                                            }
+                                        }
+
+                                        if (showDeclinedReverifyPopup) {
+                                            AlertDialog(
+                                                onDismissRequest = { showDeclinedReverifyPopup = false },
+                                                containerColor = Color(0xFF1A1226),
+                                                title = {
+                                                    Text(
+                                                        text = "⚠️ Re-verify Selfie",
+                                                        color = Color(0xFFFDA4AF),
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 16.sp
+                                                    )
+                                                },
+                                                text = {
+                                                    Text(
+                                                        text = "Your selfie verification was declined. Please retake a clear photo in a good light area (no blur, full face visible) to re-verify your profile.",
+                                                        color = Color(0xFFE2E8F0),
+                                                        fontSize = 13.sp,
+                                                        lineHeight = 19.sp
+                                                    )
+                                                },
+                                                confirmButton = {
+                                                    Button(
+                                                        onClick = {
+                                                            showDeclinedReverifyPopup = false
+                                                            showSelfieVerificationModal = true
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                                                    ) {
+                                                        Text("📸 Re-verify Now", color = Color.White, fontWeight = FontWeight.Bold)
+                                                    }
+                                                },
+                                                dismissButton = {
+                                                    TextButton(onClick = { showDeclinedReverifyPopup = false }) {
+                                                        Text("Close", color = Color(0xFF94A3B8))
+                                                    }
+                                                }
+                                            )
+                                        }
 
                                         Surface(
                                             color = when {
                                                 isVerified -> Color(0xFF064E3B).copy(alpha = 0.9f)
                                                 isPendingVerification -> Color(0xFF451A03).copy(alpha = 0.9f)
+                                                isDeclinedVerification -> Color(0xFF4C0519).copy(alpha = 0.95f)
                                                 else -> Color(0xFF2A0D1E).copy(alpha = 0.9f)
                                             },
                                             shape = RoundedCornerShape(10.dp),
@@ -6610,6 +6721,7 @@ fun ProfileScreenContent(
                                                 when {
                                                     isVerified -> Color(0xFF10B981)
                                                     isPendingVerification -> Color(0xFFF59E0B)
+                                                    isDeclinedVerification -> Color(0xFFF43F5E)
                                                     else -> Color(0xFFFF4081)
                                                 }
                                             ),
@@ -6629,6 +6741,7 @@ fun ProfileScreenContent(
                                                     tint = when {
                                                         isVerified -> Color(0xFF34D399)
                                                         isPendingVerification -> Color(0xFFFBBF24)
+                                                        isDeclinedVerification -> Color(0xFFFDA4AF)
                                                         else -> Color(0xFFFF4081)
                                                     },
                                                     modifier = Modifier.size(13.dp)
@@ -6638,6 +6751,7 @@ fun ProfileScreenContent(
                                                     text = when {
                                                         isVerified -> "Verified User"
                                                         isPendingVerification -> "Verification Pending"
+                                                        isDeclinedVerification -> "Re-verify Selfie"
                                                         else -> "Verify Yourself"
                                                     },
                                                     fontSize = 10.5.sp,
@@ -6645,6 +6759,7 @@ fun ProfileScreenContent(
                                                     color = when {
                                                         isVerified -> Color(0xFF34D399)
                                                         isPendingVerification -> Color(0xFFFBBF24)
+                                                        isDeclinedVerification -> Color(0xFFFDA4AF)
                                                         else -> Color.White
                                                     }
                                                 )

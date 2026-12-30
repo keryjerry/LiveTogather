@@ -172,45 +172,106 @@ object PrivateCallRepository {
         onSuccess: (PrivateCallSession) -> Unit,
         onError: (String) -> Unit
     ) {
+        if (caller.blockedUserIds.contains(receiver.uid) || receiver.blockedUserIds.contains(caller.uid)) {
+            onError("Cannot place a call to this user.")
+            return
+        }
+        // Verify live block list on receiver document before ringing
+        db.collection("users").document(receiver.uid).get()
+            .addOnSuccessListener { recDoc ->
+                @Suppress("UNCHECKED_CAST")
+                val recBlocked = (recDoc.get("blockedUserIds") as? List<String>).orEmpty()
+                if (recBlocked.contains(caller.uid)) {
+                    onError("Cannot place a call to this user.")
+                    return@addOnSuccessListener
+                }
+                val now = System.currentTimeMillis()
+                val pairId = pairIdFor(caller.uid, receiver.uid)
+                val callId = "call_${pairId}_$now"
+                val channelName = "lt_priv_$now"
+                val callerLevel = maxOf(caller.getEffectiveWealthLevel(), caller.getEffectiveCharmLevel(), caller.level)
+                val session = PrivateCallSession(
+                    callId = callId,
+                    channelName = channelName,
+                    callerUid = caller.uid,
+                    callerName = caller.name,
+                    callerPhoto = caller.photo,
+                    callerLevel = callerLevel,
+                    callerVipLevel = caller.getVipLevel(),
+                    receiverUid = receiver.uid,
+                    receiverName = receiver.name,
+                    receiverPhoto = receiver.photo,
+                    status = "ringing",
+                    createdAt = now,
+                    updatedAt = now
+                )
+                val payload = mapOf(
+                    "callId" to session.callId,
+                    "channelName" to session.channelName,
+                    "callerUid" to session.callerUid,
+                    "callerName" to session.callerName,
+                    "callerPhoto" to session.callerPhoto,
+                    "callerLevel" to session.callerLevel,
+                    "callerVipLevel" to session.callerVipLevel,
+                    "receiverUid" to session.receiverUid,
+                    "receiverName" to session.receiverName,
+                    "receiverPhoto" to session.receiverPhoto,
+                    "status" to session.status,
+                    "createdAt" to session.createdAt,
+                    "updatedAt" to session.updatedAt
+                )
+                db.collection("private_calls").document(callId)
+                    .set(payload)
+                    .addOnSuccessListener { onSuccess(session) }
+                    .addOnFailureListener { e -> onError(e.message ?: "Failed to start private call") }
+            }
+            .addOnFailureListener { e -> onError(e.message ?: "Failed to verify call eligibility") }
+    }
+
+    fun logMissedCall(db: FirebaseFirestore, session: PrivateCallSession) {
+        if (session.callerUid.isBlank() || session.receiverUid.isBlank()) return
         val now = System.currentTimeMillis()
-        val pairId = pairIdFor(caller.uid, receiver.uid)
-        val callId = "call_${pairId}_$now"
-        val channelName = "lt_priv_$now"
-        val callerLevel = maxOf(caller.getEffectiveWealthLevel(), caller.getEffectiveCharmLevel(), caller.level)
-        val session = PrivateCallSession(
-            callId = callId,
-            channelName = channelName,
-            callerUid = caller.uid,
-            callerName = caller.name,
-            callerPhoto = caller.photo,
-            callerLevel = callerLevel,
-            callerVipLevel = caller.getVipLevel(),
-            receiverUid = receiver.uid,
-            receiverName = receiver.name,
-            receiverPhoto = receiver.photo,
-            status = "ringing",
-            createdAt = now,
-            updatedAt = now
+        val matchId = pairIdFor(session.callerUid, session.receiverUid)
+        val msgId = "missed_${session.callId}"
+        val missedText = "📵 Missed voice call from ${session.callerName.ifBlank { "User" }}"
+        val msgPayload = mapOf(
+            "id" to msgId,
+            "senderId" to session.callerUid,
+            "senderName" to session.callerName,
+            "text" to missedText,
+            "type" to "missed_call",
+            "timestamp" to now,
+            "isRead" to false
         )
-        val payload = mapOf(
-            "callId" to session.callId,
-            "channelName" to session.channelName,
-            "callerUid" to session.callerUid,
-            "callerName" to session.callerName,
-            "callerPhoto" to session.callerPhoto,
-            "callerLevel" to session.callerLevel,
-            "callerVipLevel" to session.callerVipLevel,
-            "receiverUid" to session.receiverUid,
-            "receiverName" to session.receiverName,
-            "receiverPhoto" to session.receiverPhoto,
-            "status" to session.status,
-            "createdAt" to session.createdAt,
-            "updatedAt" to session.updatedAt
-        )
-        db.collection("private_calls").document(callId)
-            .set(payload)
-            .addOnSuccessListener { onSuccess(session) }
-            .addOnFailureListener { e -> onError(e.message ?: "Failed to start private call") }
+        db.collection("matches").document(matchId)
+            .collection("messages").document(msgId)
+            .set(msgPayload)
+        db.collection("matches").document(matchId)
+            .set(
+                mapOf(
+                    "users" to listOf(session.callerUid, session.receiverUid),
+                    "lastMessage" to missedText,
+                    "lastMessageTime" to now,
+                    "lastSenderId" to session.callerUid
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
+            )
+        db.collection("users").document(session.receiverUid)
+            .collection("notifications").document(msgId)
+            .set(
+                mapOf(
+                    "id" to msgId,
+                    "targetUserId" to session.receiverUid,
+                    "senderId" to session.callerUid,
+                    "senderName" to session.callerName,
+                    "senderPhoto" to session.callerPhoto,
+                    "type" to "missed_call",
+                    "title" to "📵 Missed Voice Call",
+                    "message" to "You missed a call from ${session.callerName.ifBlank { "User" }}.",
+                    "timestamp" to now,
+                    "isRead" to false
+                )
+            )
     }
 
     fun updateCallStatus(db: FirebaseFirestore, callId: String, status: String) {
@@ -688,6 +749,7 @@ fun ActivePrivateCallOverlay(
             delay(45_000L)
             if (liveSession.status == "ringing") {
                 PrivateCallRepository.updateCallStatus(db, liveSession.callId, "missed")
+                PrivateCallRepository.logMissedCall(db, liveSession)
             }
         }
     }
@@ -819,7 +881,12 @@ fun ActivePrivateCallOverlay(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
                             onClick = {
-                                PrivateCallRepository.updateCallStatus(db, liveSession.callId, "ended")
+                                if (isCaller && liveSession.status == "ringing") {
+                                    PrivateCallRepository.updateCallStatus(db, liveSession.callId, "missed")
+                                    PrivateCallRepository.logMissedCall(db, liveSession)
+                                } else {
+                                    PrivateCallRepository.updateCallStatus(db, liveSession.callId, "ended")
+                                }
                                 AgoraVoiceManager.leaveRoom()
                                 onCallEnded()
                             },

@@ -79,9 +79,7 @@ data class CoinPackageItem(
 )
 
 val APP_COIN_PACKAGES = listOf(
-    CoinPackageItem("pack_49", 15000L, "₹49", "49", "Starter Pack 💎", "STARTER"),
-    CoinPackageItem("pack_59", 20000L, "₹59", "59", "Minimum Room Unlock 💎", "MINIMUM"),
-    CoinPackageItem("pack_149", 60000L, "₹149", "149", "Special Launch Pack 💎", "BEST VALUE (+20%)"),
+    CoinPackageItem("pack_149", 60000L, "₹149", "149", "Special Launch Pack 💎", "MINIMUM • BEST VALUE"),
     CoinPackageItem("pack_299", 135000L, "₹299", "299", "Super Value Pack 💎", "+30% BONUS"),
     CoinPackageItem("pack_599", 310000L, "₹599", "599", "Royal VIP Pack 💎", "+50% BONUS"),
     CoinPackageItem("pack_999", 600000L, "₹999", "999", "Imperial Vault 💎", "+75% BONUS"),
@@ -172,6 +170,7 @@ fun parseReportTicket(doc: com.google.firebase.firestore.DocumentSnapshot): Repo
             reporterName = doc.getString("reporterName") ?: "",
             reason = doc.getString("reason") ?: "",
             details = doc.getString("details") ?: "",
+            imageUrl = doc.getString("imageUrl") ?: doc.getString("screenshotUrl") ?: doc.getString("mediaUrl") ?: "",
             timestamp = ts,
             status = status
         )

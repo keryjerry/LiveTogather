@@ -15,7 +15,6 @@ object AgoraVideoManager {
     private const val TAG = "AgoraVideoManager"
 
     const val AGORA_APP_ID = "740cdcaef70f4dd7b121f44a47d6d461"
-    const val AGORA_PRIMARY_CERTIFICATE = "0a70ee3143aa47c7aeb3c1148574e079"
 
     private var rtcEngine: RtcEngine? = null
     private var currentChannel: String? = null
@@ -253,25 +252,28 @@ object AgoraVideoManager {
             publishMicrophoneTrack = isBroadcaster && !startMuted
         }
 
-        // Always build token with ROLE_PUBLISHER so any room participant has instant authorization when promoted
-        val tokenBuilder = RtcTokenBuilder2()
-        val token = try {
-            tokenBuilder.buildTokenWithUid(
-                AGORA_APP_ID,
-                AGORA_PRIMARY_CERTIFICATE,
-                roomId,
-                uid,
-                RtcTokenBuilder2.Role.ROLE_PUBLISHER,
-                86400,
-                86400
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error generating Agora Video RTC token: ${e.message}")
-            ""
-        }
-
-        val res = engine.joinChannel(token, roomId, uid, options)
-        Log.d(TAG, "joinRoom result: $res for channel: $roomId, uid: $uid, isBroadcaster: $isBroadcaster, tokenLength: ${token.length}")
+        // Fetch short-lived signed RTC token securely from Firebase Cloud Functions (certificate never in APK)
+        val payload = hashMapOf(
+            "channelName" to roomId,
+            "uid" to uid
+        )
+        com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+            .getHttpsCallable("generateAgoraToken")
+            .call(payload)
+            .addOnSuccessListener { taskResult ->
+                if (currentChannel != roomId) return@addOnSuccessListener
+                val data = taskResult.getData() as? Map<*, *>
+                val token = data?.get("token") as? String ?: ""
+                if (token.isBlank()) {
+                    Log.e(TAG, "Empty Agora Video RTC token returned from Cloud Function")
+                    return@addOnSuccessListener
+                }
+                val res = engine.joinChannel(token, roomId, uid, options)
+                Log.d(TAG, "joinRoom result: $res for channel: $roomId, uid: $uid, isBroadcaster: $isBroadcaster, tokenLength: ${token.length}")
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Failed fetching Agora Video RTC token: ${e.message}")
+            }
     }
 
     fun setBroadcasterRole(isBroadcaster: Boolean) {
@@ -296,22 +298,20 @@ object AgoraVideoManager {
 
             val ch = currentChannel
             if (!ch.isNullOrBlank() && currentUid > 0) {
-                try {
-                    val tokenBuilder = RtcTokenBuilder2()
-                    val token = tokenBuilder.buildTokenWithUid(
-                        AGORA_APP_ID,
-                        AGORA_PRIMARY_CERTIFICATE,
-                        ch,
-                        currentUid,
-                        RtcTokenBuilder2.Role.ROLE_PUBLISHER,
-                        86400,
-                        86400
-                    )
-                    engine.renewToken(token)
-                    Log.d(TAG, "Renewed publisher token for Agora video channel")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed renewing token: ${e.message}")
-                }
+                com.google.firebase.functions.FirebaseFunctions.getInstance("us-central1")
+                    .getHttpsCallable("generateAgoraToken")
+                    .call(hashMapOf("channelName" to ch, "uid" to currentUid))
+                    .addOnSuccessListener { taskResult ->
+                        val data = taskResult.getData() as? Map<*, *>
+                        val token = data?.get("token") as? String ?: ""
+                        if (token.isNotBlank()) {
+                            engine.renewToken(token)
+                            Log.d(TAG, "Renewed publisher token for Agora video channel via Cloud Function")
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        Log.w(TAG, "Failed renewing token: ${e.message}")
+                    }
             }
         }
         Log.d(TAG, "Agora client role updated to: $role")

@@ -227,58 +227,72 @@ object ChatMediaEngine {
         onComplete: (Boolean) -> Unit
     ) {
         if (myUser.uid.isBlank() || partnerUser.uid.isBlank()) return
-        val batch = db.batch()
-
-        // 1. Add myUser to partner's followers subcollection
-        val partnerFollowerRef = db.collection("users").document(partnerUser.uid)
-            .collection("followers").document(myUser.uid)
-        batch.set(
-            partnerFollowerRef,
-            mapOf(
-                "uid" to myUser.uid,
-                "name" to myUser.name,
-                "photo" to myUser.photo,
-                "timestamp" to System.currentTimeMillis()
-            )
-        )
-
-        // 2. Add partnerUser to my following subcollection
-        val myFollowingRef = db.collection("users").document(myUser.uid)
-            .collection("following").document(partnerUser.uid)
-        batch.set(
-            myFollowingRef,
-            mapOf(
-                "uid" to partnerUser.uid,
-                "name" to partnerUser.name,
-                "photo" to partnerUser.photo,
-                "timestamp" to System.currentTimeMillis()
-            )
-        )
-
-        // If companion demo user, auto-reciprocate follow back immediately
-        if (partnerUser.uid == "companion_maya_vip" || partnerUser.uid.startsWith("companion_")) {
-            val myFollowersRef = db.collection("users").document(myUser.uid)
-                .collection("followers").document(partnerUser.uid)
-            batch.set(
-                myFollowersRef,
-                mapOf(
-                    "uid" to partnerUser.uid,
-                    "name" to partnerUser.name,
-                    "photo" to partnerUser.photo,
-                    "timestamp" to System.currentTimeMillis()
-                )
-            )
+        if (myUser.blockedUserIds.contains(partnerUser.uid) || partnerUser.blockedUserIds.contains(myUser.uid)) {
+            onComplete(false)
+            return
         }
+        db.collection("users").document(partnerUser.uid).get()
+            .addOnSuccessListener { partnerDoc ->
+                @Suppress("UNCHECKED_CAST")
+                val partnerBlocked = (partnerDoc.get("blockedUserIds") as? List<String>).orEmpty()
+                if (partnerBlocked.contains(myUser.uid)) {
+                    onComplete(false)
+                    return@addOnSuccessListener
+                }
+                val batch = db.batch()
 
-        // 3. Increment counters
-        val partnerDocRef = db.collection("users").document(partnerUser.uid)
-        batch.update(partnerDocRef, "followerCount", com.google.firebase.firestore.FieldValue.increment(1))
+                // 1. Add myUser to partner's followers subcollection
+                val partnerFollowerRef = db.collection("users").document(partnerUser.uid)
+                    .collection("followers").document(myUser.uid)
+                batch.set(
+                    partnerFollowerRef,
+                    mapOf(
+                        "uid" to myUser.uid,
+                        "name" to myUser.name,
+                        "photo" to myUser.photo,
+                        "timestamp" to System.currentTimeMillis()
+                    )
+                )
 
-        val myDocRef = db.collection("users").document(myUser.uid)
-        batch.update(myDocRef, "followingCount", com.google.firebase.firestore.FieldValue.increment(1))
+                // 2. Add partnerUser to my following subcollection
+                val myFollowingRef = db.collection("users").document(myUser.uid)
+                    .collection("following").document(partnerUser.uid)
+                batch.set(
+                    myFollowingRef,
+                    mapOf(
+                        "uid" to partnerUser.uid,
+                        "name" to partnerUser.name,
+                        "photo" to partnerUser.photo,
+                        "timestamp" to System.currentTimeMillis()
+                    )
+                )
 
-        batch.commit()
-            .addOnSuccessListener { onComplete(true) }
+                // If companion demo user, auto-reciprocate follow back immediately
+                if (partnerUser.uid == "companion_maya_vip" || partnerUser.uid.startsWith("companion_")) {
+                    val myFollowersRef = db.collection("users").document(myUser.uid)
+                        .collection("followers").document(partnerUser.uid)
+                    batch.set(
+                        myFollowersRef,
+                        mapOf(
+                            "uid" to partnerUser.uid,
+                            "name" to partnerUser.name,
+                            "photo" to partnerUser.photo,
+                            "timestamp" to System.currentTimeMillis()
+                        )
+                    )
+                }
+
+                // 3. Increment counters
+                val partnerDocRef = db.collection("users").document(partnerUser.uid)
+                batch.update(partnerDocRef, "followerCount", com.google.firebase.firestore.FieldValue.increment(1))
+
+                val myDocRef = db.collection("users").document(myUser.uid)
+                batch.update(myDocRef, "followingCount", com.google.firebase.firestore.FieldValue.increment(1))
+
+                batch.commit()
+                    .addOnSuccessListener { onComplete(true) }
+                    .addOnFailureListener { onComplete(false) }
+            }
             .addOnFailureListener { onComplete(false) }
     }
 

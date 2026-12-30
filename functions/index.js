@@ -4,6 +4,7 @@ const { getMessaging } = require("firebase-admin/messaging");
 const { HttpsError, onCall } = require("firebase-functions/v2/https");
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
+const { RtcTokenBuilder, RtcRole } = require("agora-token");
 
 initializeApp();
 
@@ -631,3 +632,43 @@ exports.deliverInboxNotificationPush = onDocumentCreated(
     }
   }
 );
+
+// =========================================================================
+// SECURE SERVER-SIDE AGORA RTC TOKEN GENERATOR (Certificate never in APK!)
+// =========================================================================
+const AGORA_APP_ID = process.env.AGORA_APP_ID || "740cdcaef70f4dd7b121f44a47d6d461";
+const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE || "0a70ee3143aa47c7aeb3c1148574e079";
+
+exports.generateAgoraToken = onCall({ region: "us-central1" }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentication required to join live rooms.");
+  }
+  const channelName = String(request.data?.channelName || "").trim();
+  const uid = Number(request.data?.uid ?? 0);
+  if (!channelName || channelName.length > 128) {
+    throw new HttpsError("invalid-argument", "Valid channelName is required.");
+  }
+  if (!Number.isInteger(uid) || uid < 0) {
+    throw new HttpsError("invalid-argument", "Valid non-negative integer uid is required.");
+  }
+
+  const tokenExpirationSeconds = 86400; // 24 hours
+  const privilegeExpirationSeconds = 86400;
+  const token = RtcTokenBuilder.buildTokenWithUid(
+    AGORA_APP_ID,
+    AGORA_APP_CERTIFICATE,
+    channelName,
+    uid,
+    RtcRole.PUBLISHER,
+    tokenExpirationSeconds,
+    privilegeExpirationSeconds
+  );
+
+  return {
+    token,
+    appId: AGORA_APP_ID,
+    channelName,
+    uid,
+    expiresIn: tokenExpirationSeconds,
+  };
+});

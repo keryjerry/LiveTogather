@@ -1,6 +1,9 @@
 package com.devil.livetogather
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.*
@@ -23,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -31,10 +36,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.storage.FirebaseStorage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private data class SupportChatMessage(
     val id: String = "",
@@ -42,6 +52,7 @@ private data class SupportChatMessage(
     val senderName: String = "",
     val senderRole: String = "user",
     val text: String = "",
+    val imageUrl: String = "",
     val timestamp: Long = 0L
 )
 
@@ -76,8 +87,10 @@ fun PaymentHelplineChatDialog(
     var selectedIssue by remember { mutableStateOf("") }
     var messageInput by remember { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
+    var isUploadingPhoto by remember { mutableStateOf(false) }
     val messages = remember { mutableStateListOf<SupportChatMessage>() }
     val listState = rememberLazyListState()
+    val timeFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     // Real-time listener for Agent Availability & Automation Settings
     DisposableEffect(Unit) {
@@ -115,6 +128,7 @@ fun PaymentHelplineChatDialog(
                             senderName = d.getString("senderName") ?: "",
                             senderRole = d.getString("senderRole") ?: "user",
                             text = d.getString("text") ?: "",
+                            imageUrl = d.getString("imageUrl") ?: d.getString("mediaUrl") ?: d.getString("photoUrl") ?: "",
                             timestamp = d.getLong("timestamp") ?: 0L
                         )
                     }.sortedBy { it.timestamp }
@@ -134,34 +148,45 @@ fun PaymentHelplineChatDialog(
         }
     }
 
-    fun sendUserMessage(text: String, issueTag: String = selectedIssue) {
+    fun sendUserMessage(text: String, issueTag: String = selectedIssue, imageUrl: String = "") {
         val trimmed = text.trim()
-        if (trimmed.isBlank() || chatOwnerUid.isBlank() || isSending) return
+        if ((trimmed.isBlank() && imageUrl.isBlank()) || chatOwnerUid.isBlank() || isSending) return
         isSending = true
         val now = System.currentTimeMillis()
         val chatRef = db.collection("support_chats").document(chatOwnerUid)
         val activeCategory = issueTag.ifBlank { "Payment Issue" }
+        val userEmail = FirebaseAuth.getInstance().currentUser?.email ?: ""
+        val previewMsg = when {
+            trimmed.isNotBlank() && imageUrl.isNotBlank() -> "📷 $trimmed"
+            imageUrl.isNotBlank() -> "📷 Shared a screenshot / photo"
+            else -> trimmed
+        }
 
         val threadUpdate = hashMapOf<String, Any>(
             "userId" to chatOwnerUid,
             "displayUserId" to displayUserId,
             "userName" to currentUser.name.ifBlank { "User" },
             "userPhoto" to currentUser.photo,
+            "userEmail" to userEmail,
             "issueCategory" to activeCategory,
             "status" to if (isAgentOnline) "OPEN" else "WAITING",
-            "lastMessage" to trimmed,
+            "lastMessage" to previewMsg,
             "lastSenderRole" to "user",
             "unreadByAdmin" to FieldValue.increment(1),
             "updatedAt" to now
         )
 
-        val msgPayload = hashMapOf(
+        val msgPayload = hashMapOf<String, Any>(
             "senderId" to chatOwnerUid,
             "senderName" to currentUser.name.ifBlank { "User" },
             "senderRole" to "user",
             "text" to trimmed,
             "timestamp" to now
         )
+        if (imageUrl.isNotBlank()) {
+            msgPayload["imageUrl"] = imageUrl
+            msgPayload["mediaType"] = "image"
+        }
 
         chatRef.set(threadUpdate, SetOptions.merge())
             .addOnSuccessListener {
@@ -200,6 +225,32 @@ fun PaymentHelplineChatDialog(
             .addOnFailureListener { e ->
                 isSending = false
                 Toast.makeText(context, "Failed to send: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null || chatOwnerUid.isBlank() || isUploadingPhoto) return@rememberLauncherForActivityResult
+        isUploadingPhoto = true
+        Toast.makeText(context, "Uploading screenshot...", Toast.LENGTH_SHORT).show()
+        val storageRef = FirebaseStorage.getInstance().reference
+            .child("support_chats/$chatOwnerUid/img_${System.currentTimeMillis()}.jpg")
+        storageRef.putFile(uri)
+            .continueWithTask { task ->
+                if (!task.isSuccessful) {
+                    throw task.exception ?: Exception("Upload failed")
+                }
+                storageRef.downloadUrl
+            }
+            .addOnSuccessListener { downloadUri ->
+                isUploadingPhoto = false
+                val caption = messageInput.trim()
+                sendUserMessage(text = caption, issueTag = selectedIssue, imageUrl = downloadUri.toString())
+            }
+            .addOnFailureListener { e ->
+                isUploadingPhoto = false
+                Toast.makeText(context, "Photo upload failed: ${e.message}", Toast.LENGTH_SHORT).show()
             }
     }
 
@@ -356,18 +407,47 @@ fun PaymentHelplineChatDialog(
                                         modifier = Modifier.widthIn(max = 280.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                            Text(
-                                                text = if (isUser) "You" else msg.senderName.ifBlank { "Support Agent" },
-                                                color = if (isBot) Color(0xFFFCD34D) else Color.White.copy(alpha = 0.72f),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = msg.text,
-                                                color = Color.White,
-                                                fontSize = 12.5.sp
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (isUser) "You" else msg.senderName.ifBlank { "Support Agent" },
+                                                    color = if (isBot) Color(0xFFFCD34D) else Color.White.copy(alpha = 0.72f),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (msg.timestamp > 0L) {
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        text = timeFormatter.format(Date(msg.timestamp)),
+                                                        color = Color.White.copy(alpha = 0.55f),
+                                                        fontSize = 9.sp
+                                                    )
+                                                }
+                                            }
+                                            if (msg.imageUrl.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                AsyncImage(
+                                                    model = msg.imageUrl,
+                                                    contentDescription = "Shared screenshot",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 120.dp, max = 220.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.Black.copy(alpha = 0.3f))
+                                                )
+                                            }
+                                            if (msg.text.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = msg.text,
+                                                    color = Color.White,
+                                                    fontSize = 12.5.sp
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -383,6 +463,30 @@ fun PaymentHelplineChatDialog(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = { photoPickerLauncher.launch("image/*") },
+                            enabled = !isUploadingPhoto && !isSending,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF231B38))
+                        ) {
+                            if (isUploadingPhoto) {
+                                CircularProgressIndicator(
+                                    color = Color(0xFF22D3EE),
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AddPhotoAlternate,
+                                    contentDescription = "Attach Screenshot or Photo",
+                                    tint = Color(0xFF22D3EE),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         OutlinedTextField(
                             value = messageInput,
                             onValueChange = { messageInput = it },

@@ -7142,6 +7142,184 @@ fun RoomExitOptionsDialog(
 }
 
 @Composable
+fun RoomExitSummaryDialog(
+    avatarUrl: String,
+    durationMins: Long,
+    joinedCount: Int,
+    messagesCount: Int,
+    giftsCount: Int,
+    newFansCount: Int,
+    diamondsGifted: Long,
+    onClose: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .padding(top = 38.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Card(
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                elevation = CardDefaults.cardElevation(defaultElevation = 18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 36.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFFEDE9FE), Color(0xFFFFFFFF), Color(0xFFF8F6FF))
+                            )
+                        )
+                        .padding(start = 22.dp, end = 22.dp, top = 50.dp, bottom = 26.dp)
+                ) {
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 8.dp, y = (-38).dp)
+                            .size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Summary",
+                            tint = Color(0xFF64748B),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Exit the room",
+                            color = Color(0xFF0F172A),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Spacer(modifier = Modifier.height(22.dp))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            RoomExitStatCell(
+                                emoji = "🕒",
+                                bgColor = Color(0xFFBFDBFE),
+                                value = "$durationMins mins",
+                                label = "Duration",
+                                modifier = Modifier.weight(1f)
+                            )
+                            RoomExitStatCell(
+                                emoji = "👥",
+                                bgColor = Color(0xFFBBF7D0),
+                                value = "$joinedCount",
+                                label = "Joined",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            RoomExitStatCell(
+                                emoji = "💬",
+                                bgColor = Color(0xFFE9D5FF),
+                                value = "$messagesCount",
+                                label = "Messages",
+                                modifier = Modifier.weight(1f)
+                            )
+                            RoomExitStatCell(
+                                emoji = "🎁",
+                                bgColor = Color(0xFFFBCFE8),
+                                value = "$giftsCount",
+                                label = "Gifts",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            RoomExitStatCell(
+                                emoji = "👤+",
+                                bgColor = Color(0xFFCCFBF1),
+                                value = "$newFansCount",
+                                label = "New fans",
+                                modifier = Modifier.weight(1f)
+                            )
+                            RoomExitStatCell(
+                                emoji = "💎",
+                                bgColor = Color(0xFFDDD6FE),
+                                value = "$diamondsGifted",
+                                label = "Diamonds gift",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Overlapping top user avatar
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(3.dp, Color.White, CircleShape)
+            ) {
+                AsyncImage(
+                    model = avatarUrl.ifEmpty { "https://images.unsplash.com/photo-1534528741775-53994a69daeb" },
+                    contentDescription = "Host Avatar",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoomExitStatCell(
+    emoji: String,
+    bgColor: Color,
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.padding(end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(bgColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = emoji, fontSize = if (emoji.length > 2) 11.sp else 14.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(
+                text = value,
+                color = Color(0xFF0F172A),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = label,
+                color = Color(0xFF94A3B8),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
 fun FloatingAudioRoomPIP(
     room: RoomItem,
     currentUser: UserProfile,
@@ -7427,6 +7605,7 @@ fun AudioHangoutRoomDialog(
 
     // Modals
     var showExitOrKeepDialog by remember { mutableStateOf(false) }
+    var showExitSummaryDialog by remember { mutableStateOf(false) }
     var showTrackSelector by remember { mutableStateOf(false) }
     var showRoomSettingsDialog by remember { mutableStateOf(false) }
     var showEditRoomDialog by remember { mutableStateOf(false) }
@@ -7767,7 +7946,7 @@ fun AudioHangoutRoomDialog(
             }
 
             // STRICTLY apply 1-hour limit ONLY to first-time free guests with 0 coins, 0 recharge, no VIP
-            if (isFirstTimeFreeGuest && newTime >= 3600L) {
+            if (isFirstTimeFreeGuest && newTime >= 7200L) {
                 showGuestLimitExpiredDialog = true
                 break
             }
@@ -9391,22 +9570,55 @@ fun AudioHangoutRoomDialog(
                                 )
                             }
 
-                            // Right Section (Viewers, PK, Settings, Exit) - Well-spaced, clean & never cut off
+                            // Right Section (Viewers + Compact Share Box above Viewers, PK, Settings, Exit)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier.padding(end = 2.dp)
                             ) {
-                                // 1. Real-Time Viewers Avatar Stack & Count Badge
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color.Black.copy(alpha = 0.35f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
-                                        .clickable { showAllViewersDialog = true }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                // 1. Compact Share Room Box right above Real-Time Viewers Stack
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(Color(0xFF7C3AED).copy(alpha = 0.88f), Color(0xFFEC4899).copy(alpha = 0.85f))
+                                                )
+                                            )
+                                            .border(0.8.dp, BrandGold.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                                            .clickable { showShareInviteDialog = true }
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Share,
+                                            contentDescription = "Share Room to Followers",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Text(
+                                            text = "Share",
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    // Real-Time Viewers Avatar Stack & Count Badge
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.Black.copy(alpha = 0.35f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                                            .clickable { showAllViewersDialog = true }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                     val previewMembers = activeMembers.filter { it.uid != targetHostId && (System.currentTimeMillis() - it.joinedAt < 7_200_000L) }.take(3)
                                     if (previewMembers.isNotEmpty()) {
                                         Row(
@@ -9441,6 +9653,7 @@ fun AudioHangoutRoomDialog(
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
+                                }
                                 }
 
                                 if (isUserHost || isUserAdmin) {
@@ -13104,6 +13317,32 @@ fun AudioHangoutRoomDialog(
                 },
                 onExit = {
                     showExitOrKeepDialog = false
+                    showExitSummaryDialog = true
+                }
+            )
+        }
+
+        // Room Exit Real-Time Summary Popup (matching screenshot — 100% live Firestore/session stats!)
+        if (showExitSummaryDialog) {
+            val sessionDurationMins = ((System.currentTimeMillis() - roomSessionStartMs) / 60_000L).coerceAtLeast(1L)
+            val liveJoinedCount = activeMembers.size.coerceAtLeast(1)
+            val sessionComments = liveComments.filter { it.timestamp >= roomSessionStartMs }
+            val liveMessagesCount = sessionComments.count { !it.isGiftComment }
+            val liveGiftsCount = sessionComments.count { it.isGiftComment }
+            val liveNewFansCount = sessionComments.count { it.message.contains("followed", ignoreCase = true) }
+            val liveDiamondsGifted = sessionComments
+                .filter { it.isGiftComment }
+                .sumOf { it.giftCost.coerceAtLeast(0L) * it.giftQuantity.coerceAtLeast(1) }
+            RoomExitSummaryDialog(
+                avatarUrl = currentUser.photo,
+                durationMins = sessionDurationMins,
+                joinedCount = liveJoinedCount,
+                messagesCount = liveMessagesCount,
+                giftsCount = liveGiftsCount,
+                newFansCount = liveNewFansCount,
+                diamondsGifted = liveDiamondsGifted,
+                onClose = {
+                    showExitSummaryDialog = false
                     executeHostOrUserExit()
                 }
             )
@@ -13231,8 +13470,14 @@ fun AudioHangoutRoomDialog(
                                                     && currentUser.getVipLevel() == 0 && !currentUser.isVipOrPlatinum()
                                                     && !currentUser.isFounder() && !currentUser.isCeo() && !currentUser.isStaffMember()
                                                     && room.hostId != currentUser.uid && room.hostUid != currentUser.uid
-                                                if (isFirstTimeFreeGuest && userTotalRoomTimeSeconds >= 3600L) {
-                                                    android.widget.Toast.makeText(context, "🚫 1-hour free room access expired. Recharge ₹59 to chat.", android.widget.Toast.LENGTH_LONG).show()
+                                                val myCommentsInRoom = liveComments.count { it.userId == currentUser.uid }
+                                                if (isFirstTimeFreeGuest && myCommentsInRoom >= 4) {
+                                                    android.widget.Toast.makeText(context, "💎 You need to recharge and level up!", android.widget.Toast.LENGTH_LONG).show()
+                                                    showGuestLimitExpiredDialog = true
+                                                    return@KeyboardActions
+                                                }
+                                                if (isFirstTimeFreeGuest && userTotalRoomTimeSeconds >= 7200L) {
+                                                    android.widget.Toast.makeText(context, "🚫 2-hour free room access expired. You need to recharge and level up!", android.widget.Toast.LENGTH_LONG).show()
                                                     showGuestLimitExpiredDialog = true
                                                     return@KeyboardActions
                                                 }
@@ -13289,8 +13534,14 @@ fun AudioHangoutRoomDialog(
                                                     && currentUser.getVipLevel() == 0 && !currentUser.isVipOrPlatinum()
                                                     && !currentUser.isFounder() && !currentUser.isCeo() && !currentUser.isStaffMember()
                                                     && room.hostId != currentUser.uid && room.hostUid != currentUser.uid
-                                            if (isFirstTimeFreeGuest && userTotalRoomTimeSeconds >= 3600L) {
-                                                android.widget.Toast.makeText(context, "🚫 1-hour free room access expired. Recharge ₹59 to chat.", android.widget.Toast.LENGTH_LONG).show()
+                                            val myCommentsInRoom = liveComments.count { it.userId == currentUser.uid }
+                                            if (isFirstTimeFreeGuest && myCommentsInRoom >= 4) {
+                                                android.widget.Toast.makeText(context, "💎 You need to recharge and level up!", android.widget.Toast.LENGTH_LONG).show()
+                                                showGuestLimitExpiredDialog = true
+                                                return@IconButton
+                                            }
+                                            if (isFirstTimeFreeGuest && userTotalRoomTimeSeconds >= 7200L) {
+                                                android.widget.Toast.makeText(context, "🚫 2-hour free room access expired. You need to recharge and level up!", android.widget.Toast.LENGTH_LONG).show()
                                                 showGuestLimitExpiredDialog = true
                                                 return@IconButton
                                             }
@@ -16925,7 +17176,7 @@ private fun DiamondsRechargeSection(
         )
 
         val packs = listOf(
-            Triple(15000L, "₹49", "Starter Pack 💎"),
+            Triple(60000L, "₹149", "Special Launch Pack 💎"),
             Triple(135000L, "₹299", "Super Value 💎"),
             Triple(310000L, "₹599", "Royal VIP Pack 💎")
         )
@@ -18229,7 +18480,15 @@ fun ReportUserDialog(
     )
     var selectedReason by remember { mutableStateOf(reasons[0]) }
     var detailsText by remember { mutableStateOf("") }
+    var selectedImageUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            selectedImageUri = uri
+        }
+    }
     val isKeyboardOpen = WindowInsets.isImeVisible
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -18366,6 +18625,49 @@ fun ReportUserDialog(
                     })
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Optional Screenshot / Photo Evidence Picker
+                Text("Attach Screenshot / Photo (Optional):", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                if (selectedImageUri != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(130.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black.copy(alpha = 0.35f))
+                    ) {
+                        AsyncImage(
+                            model = selectedImageUri,
+                            contentDescription = "Attached report screenshot",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        IconButton(
+                            onClick = { selectedImageUri = null },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.7f))
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove Screenshot", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { imagePickerLauncher.launch("image/*") },
+                        enabled = !isSubmitting,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF8B5CF6)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("📷 Attach Screenshot / Photo", color = Color(0xFFC4B5FD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -18382,57 +18684,83 @@ fun ReportUserDialog(
                             keyboardController?.hide()
                             focusManager.clearFocus()
                             val reportId = UUID.randomUUID().toString()
-                            val ticket = ReportTicket(
-                                reportId = reportId,
-                                reportedUid = reportedMember.uid,
-                                reportedUserId = reportedUserId,
-                                reportedName = reportedMember.name,
-                                reporterUid = currentUser.uid,
-                                reporterUserId = currentUser.userId,
-                                reporterName = currentUser.name,
-                                reason = selectedReason,
-                                details = detailsText.trim(),
-                                timestamp = System.currentTimeMillis(),
-                                status = "PENDING"
-                            )
-                            db.collection("reports").document(reportId).set(ticket)
-                                .addOnSuccessListener {
-                                    // Send real-time notification to Admins
-                                    val notifId = "report_$reportId"
-                                    val adminNotif = NotificationItem(
-                                        id = notifId,
-                                        targetUserId = "admin",
-                                        senderId = currentUser.uid,
-                                        senderName = currentUser.name,
-                                        senderPhoto = currentUser.photo,
-                                        type = "user_reported",
-                                        title = "🚨 User Report: ${reportedMember.name}",
-                                        message = "${currentUser.name} reported ${reportedMember.name} (#${if (reportedUserId.isNotBlank()) reportedUserId else reportedMember.uid.take(8)}) for $selectedReason: ${detailsText.trim()}",
-                                        timestamp = System.currentTimeMillis(),
-                                        isRead = false,
-                                        roomId = roomId
-                                    )
-                                    db.collection("notifications").document(notifId).set(adminNotif)
 
-                                    db.collection("users").whereEqualTo("isAdmin", true).get().addOnSuccessListener { adminsSnap ->
-                                        for (adminDoc in adminsSnap.documents) {
-                                            val adminUid = adminDoc.id
-                                            if (adminUid.isNotBlank() && adminUid != currentUser.uid) {
-                                                val userNotif = adminNotif.copy(id = "${notifId}_$adminUid", targetUserId = adminUid)
-                                                db.collection("notifications").document(userNotif.id).set(userNotif)
-                                                db.collection("users").document(adminUid).collection("notifications").document(notifId).set(userNotif)
+                            fun saveReportToFirestore(uploadedImageUrl: String) {
+                                val ticket = ReportTicket(
+                                    reportId = reportId,
+                                    reportedUid = reportedMember.uid,
+                                    reportedUserId = reportedUserId,
+                                    reportedName = reportedMember.name,
+                                    reporterUid = currentUser.uid,
+                                    reporterUserId = currentUser.userId,
+                                    reporterName = currentUser.name,
+                                    reason = selectedReason,
+                                    details = detailsText.trim(),
+                                    imageUrl = uploadedImageUrl,
+                                    timestamp = System.currentTimeMillis(),
+                                    status = "PENDING"
+                                )
+                                db.collection("reports").document(reportId).set(ticket)
+                                    .addOnSuccessListener {
+                                        // Send real-time notification to Admins
+                                        val notifId = "report_$reportId"
+                                        val adminNotif = NotificationItem(
+                                            id = notifId,
+                                            targetUserId = "admin",
+                                            senderId = currentUser.uid,
+                                            senderName = currentUser.name,
+                                            senderPhoto = currentUser.photo,
+                                            type = "user_reported",
+                                            title = "🚨 User Report: ${reportedMember.name}",
+                                            message = "${currentUser.name} reported ${reportedMember.name} (#${if (reportedUserId.isNotBlank()) reportedUserId else reportedMember.uid.take(8)}) for $selectedReason: ${detailsText.trim()}",
+                                            timestamp = System.currentTimeMillis(),
+                                            isRead = false,
+                                            roomId = roomId
+                                        )
+                                        db.collection("notifications").document(notifId).set(adminNotif)
+
+                                        db.collection("users").whereEqualTo("isAdmin", true).get().addOnSuccessListener { adminsSnap ->
+                                            for (adminDoc in adminsSnap.documents) {
+                                                val adminUid = adminDoc.id
+                                                if (adminUid.isNotBlank() && adminUid != currentUser.uid) {
+                                                    val userNotif = adminNotif.copy(id = "${notifId}_$adminUid", targetUserId = adminUid)
+                                                    db.collection("notifications").document(userNotif.id).set(userNotif)
+                                                    db.collection("users").document(adminUid).collection("notifications").document(notifId).set(userNotif)
+                                                }
                                             }
                                         }
-                                    }
 
-                                    isSubmitting = false
-                                    Toast.makeText(context, "🛡️ Report submitted to Admins. Thank you for keeping LiveTogether safe!", Toast.LENGTH_LONG).show()
-                                    onDismiss()
-                                }
-                                .addOnFailureListener { e ->
-                                    isSubmitting = false
-                                    Toast.makeText(context, "Failed to submit report: ${e.message}", Toast.LENGTH_SHORT).show()
-                                }
+                                        isSubmitting = false
+                                        Toast.makeText(context, "🛡️ Report submitted to Admins. Thank you for keeping LiveTogether safe!", Toast.LENGTH_LONG).show()
+                                        onDismiss()
+                                    }
+                                    .addOnFailureListener { e ->
+                                        isSubmitting = false
+                                        Toast.makeText(context, "Failed to submit report: ${e.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+
+                            val imgUri = selectedImageUri
+                            if (imgUri != null) {
+                                val storageRef = com.google.firebase.storage.FirebaseStorage.getInstance().reference
+                                    .child("reports/$reportId/evidence_${System.currentTimeMillis()}.jpg")
+                                storageRef.putFile(imgUri)
+                                    .continueWithTask { task ->
+                                        if (!task.isSuccessful) {
+                                            throw task.exception ?: Exception("Image upload failed")
+                                        }
+                                        storageRef.downloadUrl
+                                    }
+                                    .addOnSuccessListener { downloadUri ->
+                                        saveReportToFirestore(downloadUri.toString())
+                                    }
+                                    .addOnFailureListener { e ->
+                                        isSubmitting = false
+                                        Toast.makeText(context, "Screenshot upload failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                            } else {
+                                saveReportToFirestore("")
+                            }
                         },
                         enabled = !isSubmitting,
                         colors = ButtonDefaults.buttonColors(containerColor = Color.Red),

@@ -251,7 +251,10 @@ fun Advanced1v1ChatScreen(
     }
     var matchItem by remember { mutableStateOf<MatchItem?>(null) }
     var chatInput by remember { mutableStateOf("") }
-    val isBlocked = currentUser.blockedUserIds.contains(partner.uid)
+    val isBlockedByMe = liveCurrentUser.blockedUserIds.contains(partner.uid) || currentUser.blockedUserIds.contains(partner.uid)
+    val isBlockedByPartner = livePartner.blockedUserIds.contains(currentUserId)
+    val isBlocked = isBlockedByMe
+    val isEitherBlocked = isBlockedByMe || isBlockedByPartner
 
     // Mutual Follow State
     var isMutualFollow by remember { mutableStateOf<Boolean?>(null) }
@@ -469,6 +472,81 @@ fun Advanced1v1ChatScreen(
     }
 
     val isChatUnlocked = (matchItem?.isUnlocked == true) || chatMessages.any { it.type == "unlock_gift" }
+    val canMessageInChat = (isMutualFollow == true) || isChatUnlocked
+
+    // Real-Time Screenshot Detection (Logs "<Name> took a screenshot!" in Chat Inbox)
+    DisposableEffect(matchId, currentUserId) {
+        val activity = context as? android.app.Activity
+        var lastLoggedAt = 0L
+        fun logScreenshotInChat() {
+            val now = System.currentTimeMillis()
+            if (now - lastLoggedAt < 3000L || matchId.isBlank() || currentUserId.isBlank()) return
+            lastLoggedAt = now
+            val who = liveCurrentUser.name.ifBlank { currentUser.name.ifBlank { "User" } }
+            val msgId = "ss_${currentUserId}_$now"
+            val ssText = "📸 $who took a screenshot!"
+            db.collection("matches").document(matchId)
+                .collection("messages").document(msgId)
+                .set(
+                    mapOf(
+                        "id" to msgId,
+                        "senderId" to currentUserId,
+                        "senderName" to who,
+                        "text" to ssText,
+                        "type" to "system_screenshot",
+                        "timestamp" to now,
+                        "isRead" to false
+                    )
+                )
+            db.collection("matches").document(matchId)
+                .set(
+                    mapOf(
+                        "lastMessage" to ssText,
+                        "lastMessageTime" to now,
+                        "lastSenderId" to currentUserId
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+        }
+
+        val screenCaptureCallback = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE && activity != null) {
+            val cb = android.app.Activity.ScreenCaptureCallback {
+                logScreenshotInChat()
+            }
+            try {
+                activity.registerScreenCaptureCallback(context.mainExecutor, cb)
+            } catch (_: Exception) {}
+            cb
+        } else null
+
+        val contentObserver = if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val obs = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+                    super.onChange(selfChange, uri)
+                    if (uri != null && uri.toString().contains("images", ignoreCase = true)) {
+                        logScreenshotInChat()
+                    }
+                }
+            }
+            try {
+                context.contentResolver.registerContentObserver(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    true,
+                    obs
+                )
+            } catch (_: Exception) {}
+            obs
+        } else null
+
+        onDispose {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE && activity != null && screenCaptureCallback != null) {
+                try { activity.unregisterScreenCaptureCallback(screenCaptureCallback) } catch (_: Exception) {}
+            }
+            if (contentObserver != null) {
+                try { context.contentResolver.unregisterContentObserver(contentObserver) } catch (_: Exception) {}
+            }
+        }
+    }
     val currentIntimacyLevel = IntimacyXpEngine.calculateLevelFromXp(matchItem?.intimacyXp ?: 0L)
     val currentStreak = matchItem?.chatStreakDays ?: 1
     val canSendMedia = matchItem?.mediaSharingAllowed?.get(currentUserId) == true
@@ -578,10 +656,20 @@ fun Advanced1v1ChatScreen(
                         }
                     }
 
-                    // Online Presence & Active Room Indicator
+                    // Online Presence & Active Room Indicator (Hidden when blocked either way)
                     Text(
-                        text = if (partnerActiveRoom != null) "🎙️ In Room: ${partnerActiveRoom!!.title.take(14)}" else if (isPartnerOnline) "🟢 Online" else "⚪ Offline",
-                        color = if (partnerActiveRoom != null) Color(0xFFDB2777) else if (isPartnerOnline) Color(0xFF059669) else Color(0xFF8B90A7),
+                        text = when {
+                            isEitherBlocked -> "🚫 Blocked"
+                            partnerActiveRoom != null -> "🎙️ In Room: ${partnerActiveRoom!!.title.take(14)}"
+                            isPartnerOnline -> "🟢 Online"
+                            else -> "⚪ Offline"
+                        },
+                        color = when {
+                            isEitherBlocked -> Color(0xFFDC2626)
+                            partnerActiveRoom != null -> Color(0xFFDB2777)
+                            isPartnerOnline -> Color(0xFF059669)
+                            else -> Color(0xFF8B90A7)
+                        },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -609,64 +697,68 @@ fun Advanced1v1ChatScreen(
                     }
                 }
 
-                // Premium Private Call Trigger (VIP / Level 30+ / Admin Whitelist + Mutual Consent)
+                // Premium Private Call Trigger (Hidden & blocked when either user blocked the other)
                 val isCallUnlocked = liveCurrentUser.isEligibleForPrivateCall()
                 val permStatus = callPermission?.status ?: "none"
                 val hasIncomingCallReq = permStatus == "pending" && callPermission?.receiverUid == currentUserId
-                PremiumTopBarCallButton(
-                    isUnlocked = isCallUnlocked,
-                    permissionStatus = permStatus,
-                    hasIncomingRequest = hasIncomingCallReq,
-                    onClick = {
-                        if (!isCallUnlocked) {
-                            showCallUnlockDialog = true
-                        } else if (permStatus == "accepted") {
-                            PrivateCallRepository.startPrivateCall(
-                                db = db,
-                                caller = liveCurrentUser,
-                                receiver = livePartner,
-                                onSuccess = { session -> activePrivateCallSession = session },
-                                onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
-                            )
-                        } else {
-                            showCallPermissionDialog = true
-                        }
-                    }
-                )
-
-                // Heart Proposal Trigger Icon (Single Heart / Double Heart)
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            if (isHeartUnlocked) {
-                                showProposalDialog = true
+                if (!isEitherBlocked) {
+                    PremiumTopBarCallButton(
+                        isUnlocked = isCallUnlocked,
+                        permissionStatus = permStatus,
+                        hasIncomingRequest = hasIncomingCallReq,
+                        onClick = {
+                            if (isEitherBlocked) return@PremiumTopBarCallButton
+                            if (!isCallUnlocked) {
+                                showCallUnlockDialog = true
+                            } else if (permStatus == "accepted") {
+                                PrivateCallRepository.startPrivateCall(
+                                    db = db,
+                                    caller = liveCurrentUser,
+                                    receiver = livePartner,
+                                    onSuccess = { session -> activePrivateCallSession = session },
+                                    onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() }
+                                )
                             } else {
-                                Toast.makeText(context, "Keep chatting to reach Level 2 and unlock Intimacy Proposal! ❤️", Toast.LENGTH_SHORT).show()
+                                showCallPermissionDialog = true
                             }
                         }
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isDoubleHeartUnlocked) {
-                        Text(
-                            text = "💞",
-                            fontSize = 22.sp,
-                            modifier = Modifier.scale(heartScale)
-                        )
-                    } else if (isHeartUnlocked) {
-                        Text(
-                            text = "❤️",
-                            fontSize = 20.sp,
-                            modifier = Modifier.scale(heartScale)
-                        )
-                    } else {
-                        Text(
-                            text = "🤍",
-                            fontSize = 18.sp,
-                            color = Color.Gray.copy(alpha = 0.6f)
-                        )
+                    )
+
+                    // Heart Proposal Trigger Icon (Single Heart / Double Heart)
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (isEitherBlocked) return@clickable
+                                if (isHeartUnlocked) {
+                                    showProposalDialog = true
+                                } else {
+                                    Toast.makeText(context, "Keep chatting to reach Level 2 and unlock Intimacy Proposal! ❤️", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isDoubleHeartUnlocked) {
+                            Text(
+                                text = "💞",
+                                fontSize = 22.sp,
+                                modifier = Modifier.scale(heartScale)
+                            )
+                        } else if (isHeartUnlocked) {
+                            Text(
+                                text = "❤️",
+                                fontSize = 20.sp,
+                                modifier = Modifier.scale(heartScale)
+                            )
+                        } else {
+                            Text(
+                                text = "🤍",
+                                fontSize = 18.sp,
+                                color = Color.Gray.copy(alpha = 0.6f)
+                            )
+                        }
                     }
                 }
 
@@ -753,10 +845,22 @@ fun Advanced1v1ChatScreen(
                             },
                             onClick = {
                                 showChatMenu = false
-                                val updatedBlocked = if (isBlocked) currentUser.blockedUserIds - partner.uid else currentUser.blockedUserIds + partner.uid
-                                val updated = currentUser.copy(blockedUserIds = updatedBlocked)
+                                val nowBlocking = !isBlocked
+                                val updatedBlocked = if (isBlocked) liveCurrentUser.blockedUserIds - partner.uid else (liveCurrentUser.blockedUserIds + partner.uid).distinct()
+                                val updated = liveCurrentUser.copy(blockedUserIds = updatedBlocked)
                                 onUpdateCurrentUser(updated)
                                 db.collection("users").document(currentUserId).update("blockedUserIds", updatedBlocked)
+                                if (nowBlocking) {
+                                    // Immediately sever mutual follows & call permissions so blocked user cannot follow or call
+                                    val pairId = PrivateCallRepository.pairIdFor(currentUserId, partner.uid)
+                                    val batch = db.batch()
+                                    batch.delete(db.collection("users").document(currentUserId).collection("following").document(partner.uid))
+                                    batch.delete(db.collection("users").document(currentUserId).collection("followers").document(partner.uid))
+                                    batch.delete(db.collection("users").document(partner.uid).collection("following").document(currentUserId))
+                                    batch.delete(db.collection("users").document(partner.uid).collection("followers").document(currentUserId))
+                                    batch.delete(db.collection("call_permissions").document(pairId))
+                                    batch.commit()
+                                }
                                 Toast.makeText(context, if (isBlocked) "${partner.name} unblocked" else "${partner.name} blocked", Toast.LENGTH_SHORT).show()
                             }
                         )
@@ -765,7 +869,7 @@ fun Advanced1v1ChatScreen(
             }
             HorizontalDivider(color = Color(0xFFECEAF5), thickness = 1.dp)
 
-            if (callPermission?.status == "pending" && callPermission?.receiverUid == currentUserId) {
+            if (!isEitherBlocked && callPermission?.status == "pending" && callPermission?.receiverUid == currentUserId) {
                 InChatCallPermissionBanner(
                     partnerName = livePartner.name,
                     onAccept = {
@@ -979,8 +1083,8 @@ fun Advanced1v1ChatScreen(
                     }
                 }
 
-                // Luxury Gift First Message Unlock Section (Min 5,000 Diamonds Gift Required)
-                if (isMutualFollow == true && !isChatUnlocked) {
+                // Luxury Gift First Message Unlock Section (Only required when NOT mutually following)
+                if (isMutualFollow == false && !isChatUnlocked) {
                     item {
                         Surface(
                             color = Color(0xFF1A1226),
@@ -1624,8 +1728,8 @@ fun Advanced1v1ChatScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
             ) {
-                if (isBlocked) {
-                    // Blocked state bar
+                if (isEitherBlocked) {
+                    // Blocked state bar (enforced for BOTH blocker and blocked user)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1633,10 +1737,15 @@ fun Advanced1v1ChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Text("You have blocked ${partner.name}.", color = Color(0xFF64748B), fontSize = 12.sp)
+                        Text(
+                            text = if (isBlockedByMe) "You have blocked ${partner.name}." else "You cannot message or call this user.",
+                            color = Color(0xFFDC2626),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
-                } else if (isMutualFollow == false || !isChatUnlocked) {
-                    // Input locked until mutual follow and unlock gift
+                } else if (!canMessageInChat) {
+                    // Input locked until mutual follow OR 5,000 diamond unlock gift
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1647,7 +1756,7 @@ fun Advanced1v1ChatScreen(
                         Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color(0xFF8B90A7), modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isMutualFollow == false) "Follow each other to unlock chat" else "Send 5,000 💎 gift to unlock messaging",
+                            text = "Follow each other for free chat, or send 5,000 💎 gift to unlock",
                             color = Color(0xFF64748B),
                             fontSize = 11.5.sp
                         )

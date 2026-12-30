@@ -501,10 +501,10 @@ fun RoomRechargePaywallModal(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("Minimum Unlock Pack", color = Color(0xFFFFD700), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("20,000 Diamonds 💎", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
+                            Text("Minimum Recharge Pack", color = Color(0xFFFFD700), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("60,000 Diamonds 💎", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Black)
                         }
-                        Text("₹59", color = Color(0xFF00E5FF), fontSize = 20.sp, fontWeight = FontWeight.Black)
+                        Text("₹149", color = Color(0xFF00E5FF), fontSize = 20.sp, fontWeight = FontWeight.Black)
                     }
                 }
 
@@ -514,7 +514,7 @@ fun RoomRechargePaywallModal(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Recharge ₹59 to Unlock Rooms 💎", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Recharge ₹149 & Level Up 💎", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
 
                 TextButton(

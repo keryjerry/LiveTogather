@@ -2150,6 +2150,7 @@ data class ReportTicket(
     val reporterName: String = "",
     val reason: String = "",
     val details: String = "",
+    val imageUrl: String = "",
     val timestamp: Long = System.currentTimeMillis(),
     val status: String = "PENDING" // PENDING, RESOLVED, DISMISSED
 )
